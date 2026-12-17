@@ -2,3 +2,6 @@
 name = "vrmetrics-cli"
 version.workspace = true
 edition.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "=0.62.2", features = ["Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }

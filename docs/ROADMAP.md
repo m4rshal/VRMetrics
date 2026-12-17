@@ -2,7 +2,7 @@
 - [x] Phase 0 初期workspace、仕様、モデル・出力基盤
 - [x] 1.1 GPUI ウィンドウ起動、PR #2 の Windows CI
 - [ ] 1.2 UI 基盤実装済み。画面切り替え、DPI、リサイズの確認待ち
-- [ ] 1.3 Windows API
+- [x] 1.3 [Windows API](SYSTEM_POC.md) の6系統を実機で取得
 - [ ] 1.4 OpenVR
 - [ ] 1.5 Debug / Release 負荷比較
 - [ ] Phase 2 Collector host、bounded queue、IPC、ライフサイクル
