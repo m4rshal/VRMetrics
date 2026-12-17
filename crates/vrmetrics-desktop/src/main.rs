@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod metrics;
+#[cfg(windows)]
 mod desktop {
     use gpui_kit::{
         App, AppContext, Bounds, Context, QuitMode, TaskExt, Window, WindowBounds, WindowOptions,
@@ -19,23 +21,11 @@ mod desktop {
     const PAGES: &[Page] = &[
         Page {
             title: "Overview",
-            rows: &[
-                "CPU usage",
-                "RAM used",
-                "GPU utilization",
-                "SteamVR frame rate",
-            ],
+            rows: &[],
         },
         Page {
             title: "System",
-            rows: &[
-                "CPU usage",
-                "RAM used",
-                "Commit",
-                "Pagefile",
-                "Disk throughput",
-                "Network throughput",
-            ],
+            rows: &[],
         },
         Page {
             title: "GPU",
@@ -65,54 +55,8 @@ mod desktop {
         },
     ];
 
+    use crate::metrics::DisplayState;
     use std::time::Duration;
-    use vrmetrics_core::Field;
-    use vrmetrics_ipc::{Snapshot, Source};
-
-    #[derive(Default, PartialEq)]
-    struct DisplayState {
-        sequence: Option<u64>,
-        dropped: u64,
-        ram: Option<i64>,
-        commit: Option<i64>,
-    }
-    impl DisplayState {
-        fn from_snapshot(s: Snapshot) -> Self {
-            let bytes = |key: &str| -> Option<i64> {
-                let Source::Ready(rows) = s.sources.get("memory")? else {
-                    return None;
-                };
-                let row = rows.iter().find(|r| r.measurement == "system")?;
-                match row.fields.get(key)? {
-                    Field::Integer(n) if *n >= 0 => Some(*n),
-                    _ => None,
-                }
-            };
-            Self {
-                sequence: Some(s.sequence),
-                dropped: s.dropped,
-                ram: bytes("ram_used_bytes"),
-                commit: bytes("commit_used_bytes"),
-            }
-        }
-        fn status(&self) -> String {
-            match self.sequence {
-                Some(seq) => format!("Connected  /  Snapshot {seq}  /  Dropped {}", self.dropped),
-                None => "Collector offline  /  Retrying…".into(),
-            }
-        }
-        fn value(&self, label: &str) -> String {
-            let bytes = match label {
-                "RAM used" => self.ram,
-                "Commit" => self.commit,
-                _ => None,
-            };
-            bytes
-                .map(|n| format!("{:.2} GiB", n as f64 / 1073741824.))
-                .unwrap_or_else(|| "Unavailable".into())
-        }
-    }
-
     struct Dashboard {
         page: Page,
         state: DisplayState,
@@ -125,17 +69,17 @@ mod desktop {
                         .background_executor()
                         .spawn(async {
                             vrmetrics_ipc::read_snapshot()
-                                .map(DisplayState::from_snapshot)
+                                .map(|s| DisplayState(Some(s)))
                                 .unwrap_or_default()
                         })
                         .await;
                     if this
                         .update(cx, |view, cx| {
                             if view.state != next {
-                                if view.state.sequence.is_some() != next.sequence.is_some() {
+                                if view.state.0.is_some() != next.0.is_some() {
                                     eprintln!(
                                         "Collector {}",
-                                        if next.sequence.is_some() {
+                                        if next.0.is_some() {
                                             "connected"
                                         } else {
                                             "disconnected"
@@ -159,28 +103,6 @@ mod desktop {
                 state: DisplayState::default(),
             }
         }
-    }
-    #[test]
-    fn missing_is_distinct_from_observed_zero() {
-        let mut s = Snapshot::default();
-        s.sources.insert(
-            "memory".into(),
-            Source::Ready(vec![vrmetrics_core::MetricSample {
-                measurement: "system".into(),
-                tags: Default::default(),
-                fields: [("ram_used_bytes".into(), Field::Integer(0))].into(),
-                timestamp_ns: 1,
-            }]),
-        );
-        let display = DisplayState::from_snapshot(s.clone());
-        assert_eq!(display.value("RAM used"), "0.00 GiB");
-        assert_eq!(display.value("Commit"), "Unavailable");
-        s.sources.insert("memory".into(), Source::Stale);
-        assert_eq!(
-            DisplayState::from_snapshot(s).value("RAM used"),
-            "Unavailable"
-        );
-        assert_eq!(DisplayState::default().value("RAM used"), "Unavailable");
     }
     impl Render for Dashboard {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -218,8 +140,24 @@ mod desktop {
                         }))
                         .child(page.title)
                 }));
+            let sections = match self.page.title {
+                "Overview" => self.state.sections(false),
+                "System" => self.state.sections(true),
+                _ => vec![crate::metrics::Section {
+                    title: "Unavailable".into(),
+                    rows: self
+                        .page
+                        .rows
+                        .iter()
+                        .map(|label| (label.to_string(), "Unavailable".into()))
+                        .collect(),
+                }],
+            };
             let body = div()
-                .id("content")
+                .id(gpui_kit::SharedString::from(format!(
+                    "content-{}",
+                    self.page.title
+                )))
                 .overflow_y_scroll()
                 .flex_1()
                 .h_full()
@@ -232,23 +170,29 @@ mod desktop {
                         .mb_6()
                         .child(self.state.status()),
                 )
-                .children(self.page.rows.iter().map(|&label| {
+                .children(sections.into_iter().map(|section| {
                     div()
                         .rounded_md()
                         .bg(rgb(PANEL))
-                        .mb_2()
-                        .px_4()
-                        .py_3()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(label)
+                        .mb_3()
+                        .p_4()
                         .child(
                             div()
                                 .text_sm()
-                                .text_color(rgb(MUTED))
-                                .child(self.state.value(label)),
+                                .text_color(rgb(ACCENT))
+                                .mb_2()
+                                .child(section.title),
                         )
+                        .children(section.rows.into_iter().map(|(label, value)| {
+                            div()
+                                .py_1()
+                                .flex()
+                                .gap_2()
+                                .items_center()
+                                .justify_between()
+                                .child(label)
+                                .child(div().text_sm().text_color(rgb(MUTED)).child(value))
+                        }))
                 }));
             div()
                 .size_full()
@@ -264,7 +208,7 @@ mod desktop {
         assert_eq!(PAGES[0].title, "Overview");
         assert_eq!(PAGES.len(), 7);
         for (i, page) in PAGES.iter().enumerate() {
-            assert!(!page.rows.is_empty());
+            assert!(!page.rows.is_empty() || matches!(page.title, "Overview" | "System"));
             assert!(PAGES[..i].iter().all(|other| other.title != page.title));
         }
     }

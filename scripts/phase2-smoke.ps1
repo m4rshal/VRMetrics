@@ -1,6 +1,6 @@
 $ErrorActionPreference='Stop'
 $bin=Join-Path $PWD 'target\debug'
-if (Get-Process vrmetrics-cli,vrmetrics-desktop -ErrorAction SilentlyContinue) {throw 'Existing VRMetrics process'}
+$priorId=$env:VRMETRICS_TEST_ID
 function Start-TestCollector {
  Start-Process "$bin\vrmetrics-cli.exe" -ArgumentList '--run-for','70' -PassThru -WindowStyle Hidden
 }
@@ -27,6 +27,7 @@ function Close-TestDesktop($app) {
 }
 $owned=@()
 try{
+ $env:VRMETRICS_TEST_ID=[string]$PID
  $gui=Start-TestDesktop 'phase2-a'
  $owned+=$gui
  Start-Sleep 3
@@ -61,5 +62,6 @@ try{
  Write-Output "Collector still running PID $($collector.Id)"
  Get-ChildItem "$bin\phase2-*-stdout.log" | Select-Object Name,Length
 }finally{
+ $env:VRMETRICS_TEST_ID=$priorId
  foreach($proc in $owned){if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}}
 }

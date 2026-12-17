@@ -9,7 +9,8 @@
 - [x] Phase 2.2 [GPUI クライアントと再接続](COLLECTOR_HOST.md)、終了・再起動試験
 - [x] Phase 2 最終実機 QA 全7項目 PASS
 - [x] Phase 3.1〜3.5 CPU、Memory、Disk、Network と常駐収集
-- [ ] Phase 3.6〜3.7 GPUI 表示と実機比較
+- [x] Phase 3.6 Overview と System の実測表示
+- [ ] Phase 3.7 実機比較と負荷測定
 - [ ] Phase 4 GPUI dashboard / tray
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing
