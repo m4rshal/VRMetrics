@@ -9,11 +9,11 @@ Windows x64。Phase 1 の診断例と常駐版で同じコードを使う。4つ
 |CPU|PDH Processor Information の % Processor Time。全体とグループ番号・論理 CPU 番号の組|初回は差分の基準。グループ小計を省き、全体は _Total を採用|
 |メモリ|GetPerformanceInfo、EnumPageFilesW|物理使用量は合計から利用可能分を引く。Commit とページファイルは独立。全ページファイルの使用ページ数と容量を合計し、容量ゼロや列挙失敗時は欠損|
 |ディスク|PDH PhysicalDisk のインスタンス名（ディスク番号とドライブ文字等）|読み書き別の B/s、IOPS、平均秒を ms に変換。操作のない方向の遅延は欠損。Active は 100 − Idle %|
-|NIC|GetIfTable2 の LUID と表示名。FilterInterface は除外|単一宛先と非単一宛先パケットを方向別に合算。バイト・パケット差分を実経過秒で割る。新規 NIC、逆行したカウンターは差分が取れるまで欠損|
+|NIC|GetIfTable2 の LUID と表示名。HardwareInterface が有効な行から FilterInterface と IfOperStatusNotPresent を除外。リンクダウンだけでは除外しない|単一宛先と非単一宛先パケットを方向別に合算。バイト・パケット差分を実経過秒で割る。新規 NIC、逆行したカウンターは差分が取れるまで欠損|
 
 PDH のワイルドカード配列と NIC 表を各周期に読み直し、前回のデバイス一覧を置き換える。PDH は初回を捨て、登録できなかったカウンターは再試行する。無効な値はフィールド単位で省く。クエリ障害では当該系統だけを再初期化する。デバイス名と LUID は再起動をまたいだ恒久 ID ではない。
 
-Overview のディスクは個別値の合計。ネットワークは仮想 NIC の二重計上を避けるため、送受信合計が最大の1インターフェースを明示する。System は論理 CPU、ディスク、NIC の各行を表示する。切断時、取得失敗時、3秒間更新されず Stale になった場合は値を残さず Unavailable とする。
+Overview のディスクは個別値の合計。ネットワークは物理 NIC のうち、送受信合計が最大の1インターフェースを明示する。System は論理 CPU、ディスク、NIC の各行を表示する。切断時、取得失敗時、3秒間更新されず Stale になった場合は値を残さず Unavailable とする。
 
 ## 再現
 
@@ -56,3 +56,9 @@ GUI 先行起動、重複起動拒否、Collector 強制終了後の再接続、
 ユーザー提供の同一画面で、タスクマネージャーは RAM 使用中 29.8 GB、コミット済み 39.3 / 68.2 GB、VRMetrics は RAM 29.75 GiB、Commit 39.23 GiB。表示値は近いが、更新時刻と表示桁数が異なるため厳密な一致判定は行わない。CPU は 26% に対して Unavailable で比較不能。撮影秒の情報がないため別の計測ログとの突き合わせはしていない。
 
 Snapshot 553 で接続中でも CPU、RAM 使用率、Disk、NIC が欠損していた。稼働中の旧 Release Collector のパイプで ram_used_bytes と commit_used_bytes だけを確認した。IPC v1 の接続成立だけでは収集項目は保証されない。メモリ系統のみの状態が続くと GUI は Memory only と案内する。旧 Collector を Ctrl+C で終了してから、同じブランチの `cargo run --release -p vrmetrics-cli` を起動する。GUI は自動再接続する。
+
+### Phase 3 Release 版の画面比較と物理 NIC の確認
+
+提供画像の Snapshot 508、532 で CPU は順に 26.2%、31.4%（タスクマネージャーは 25%、36%）。どちらも Dropped 0。Snapshot 532 の RAM 使用量は 30.49 GiB、Commit は 40.09 GiB（同 30.5 GB、40.1 GB）。論理 CPU 16件、ディスク 0〜5 を確認。Disk 0 の表示名は D: のみで、タスクマネージャーの G: D: と異なる。I/O がない方向の遅延は Unavailable。更新時刻が同期していないため瞬時値の一致は評価していない。
+
+変更前の IPC は16件。物理フラグだけでは不在状態のイーサネット 2 が残った。除外後の Release 版では Get-NetAdapter -Physical -IncludeHidden と同じ有線 NIC 1件で送受信を確認した。

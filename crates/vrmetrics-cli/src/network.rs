@@ -1,7 +1,10 @@
 use crate::{Error, row};
 use std::{collections::BTreeMap, time::Instant};
 use vrmetrics_core::{Collector, Field, MetricSample};
-use windows::Win32::NetworkManagement::IpHelper::*;
+use windows::Win32::NetworkManagement::{
+    IpHelper::*,
+    Ndis::{IF_OPER_STATUS, IfOperStatusNotPresent},
+};
 
 #[derive(Default)]
 pub struct Network {
@@ -12,6 +15,26 @@ struct Interface {
     name: String,
     counters: [u64; 6],
 }
+
+fn is_physical(flags: u8, status: IF_OPER_STATUS) -> bool {
+    // netioapi.h の MIB_IF_ROW2。リンク状態にかかわらず物理 NIC を残す。
+    const HARDWARE_INTERFACE: u8 = 1;
+    const FILTER_INTERFACE: u8 = 1 << 1;
+    status != IfOperStatusNotPresent
+        && flags & (HARDWARE_INTERFACE | FILTER_INTERFACE) == HARDWARE_INTERFACE
+}
+
+#[test]
+fn only_hardware_without_filter_layer() {
+    use windows::Win32::NetworkManagement::Ndis::{IfOperStatusDown, IfOperStatusUp};
+    assert!(!is_physical(1, IfOperStatusNotPresent));
+    assert!(is_physical(1, IfOperStatusDown));
+    assert!(is_physical(0xfd, IfOperStatusUp));
+    assert!(!is_physical(0, IfOperStatusUp));
+    assert!(!is_physical(2, IfOperStatusUp));
+    assert!(!is_physical(3, IfOperStatusUp));
+}
+
 fn table() -> Result<Table, Error> {
     let mut table = std::ptr::null_mut();
     let mut result = Table::new();
@@ -26,9 +49,7 @@ fn table() -> Result<Table, Error> {
             (*table).NumEntries as usize,
         );
         for r in rows {
-            // netioapi.h の FilterInterface。WFP 等の中間層は同一通信を再計上する。
-            const FILTER_INTERFACE: u8 = 1 << 1;
-            if r.InterfaceAndOperStatusFlags._bitfield & FILTER_INTERFACE != 0 {
+            if !is_physical(r.InterfaceAndOperStatusFlags._bitfield, r.OperStatus) {
                 continue;
             }
             let len = r
