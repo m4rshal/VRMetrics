@@ -4,5 +4,4 @@ version.workspace = true
 edition.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-gpui = "=0.3.0"
-gpui_platform = "=0.3.0"
+gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
