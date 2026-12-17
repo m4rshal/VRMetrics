@@ -8,4 +8,3 @@ edition = "2024"
 
 [workspace.dependencies]
 vrmetrics-core = { path = "crates/vrmetrics-core" }
-vrmetrics-output = { path = "crates/vrmetrics-output" }
