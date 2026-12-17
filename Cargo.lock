@@ -6638,18 +6638,33 @@ name = "vrmetrics-cli"
 version = "0.1.0"
 dependencies = [
  "openvr",
+ "vrmetrics-core",
+ "vrmetrics-ipc",
  "windows 0.62.2",
 ]
 
 [[package]]
 name = "vrmetrics-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "vrmetrics-desktop"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+]
+
+[[package]]
+name = "vrmetrics-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vrmetrics-core",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

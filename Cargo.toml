@@ -1,10 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/vrmetrics-core", "crates/vrmetrics-output", "crates/vrmetrics-cli", "crates/vrmetrics-desktop"]
+members = ["crates/vrmetrics-ipc", "crates/vrmetrics-core", "crates/vrmetrics-output", "crates/vrmetrics-cli", "crates/vrmetrics-desktop"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+vrmetrics-ipc = { path = "crates/vrmetrics-ipc" }
+serde = { version = "1", features = ["derive"] }
 vrmetrics-core = { path = "crates/vrmetrics-core" }

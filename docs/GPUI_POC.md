@@ -12,4 +12,4 @@
 - Releaseビルドでidle CPU/GPU/RAMを記録（初回は基準値測定、合格閾値は後続で決定）
 - Cargo.lockを更新・commitする
 
-PR #2 の CI は両方成功。1.2 の Windows Debug でウィンドウ生成・応答・通常終了を確認。クリック操作と DPI は未確認。
+PR #2 の CI は両方成功。1.2 の Windows Debug でウィンドウ生成・応答・通常終了を確認。その後、ユーザーによる Phase 1 GUI 実機 QA は全10項目 PASS。PR #3 を a50e452 で main に統合。

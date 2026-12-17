@@ -3,7 +3,7 @@
 Windows 11 x64 / Rust / GPUI。旧C#版は仕様参照のみ。
 
 Collectorプロセス → bounded queue → aggregation → local snapshot / Influx Line Protocol → Telegraf → InfluxDB。
-GPUIは別プロセスでNamed Pipe経由のsnapshotを取得する予定。トレイ常駐時は描画不要。CLI/desktopの二重収集を防止し、GUI終了・異常終了でも収集継続。IPCは同一ユーザーACL、バージョン付きメッセージ、最大サイズ制限を設ける。外部DBは任意。
+GPUI と Collector は別プロセス。[Collector Host と IPC](COLLECTOR_HOST.md) を参照。トレイ常駐時は描画不要。CLI/desktopの二重収集を防止し、GUI終了・異常終了でも収集継続。IPCは同一ユーザーACL、バージョン付きメッセージ、最大サイズ制限を設ける。外部DBは任意。
 
 ## Collector
 System (Win32/PDH), GPU (DXGI/PDH + vendor extensions), Process (PID), SteamVR (OpenVR compositor), Hardware (任意センサー提供元)。
