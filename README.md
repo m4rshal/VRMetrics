@@ -5,7 +5,7 @@ Windows 11向けのSteamVR汎用パフォーマンス・テレメトリ収集ツ
 旧C#版: https://github.com/m4rshal/VRCMetrics
 
 ## 開発状況
-Pre-Alpha。Windows で RAM 使用量と Commit 使用量を収集し、ユーザー別 Named Pipe で公開する。[起動と停止、IPC 仕様](docs/COLLECTOR_HOST.md)
+Pre-Alpha。Windows で CPU・メモリ・物理ディスク・NIC を既定1秒周期で収集し、ユーザー別 Named Pipe で公開する。[起動と停止、IPC 仕様](docs/COLLECTOR_HOST.md)
 
 ## 開発
 ```powershell
@@ -14,7 +14,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p vrmetrics-cli
 ```
-別の端末で `cargo run -p vrmetrics-desktop` を実行すると、Overview と System に実測メモリを表示する。起動順は任意。GUI を閉じても Collector は継続する。Collector の終了は Ctrl+C。stdout は Line Protocol 専用。
+別の端末で `cargo run -p vrmetrics-desktop` を実行すると、Overview に主要指標、System に論理 CPU とデバイス別の値を表示する。[収集仕様と比較結果](docs/SYSTEM_COLLECTOR.md) を参照。起動順は任意。GUI を閉じても Collector は継続する。Collector の終了は Ctrl+C。stdout は Line Protocol 専用。
 
 [Architecture](docs/ARCHITECTURE.md) / [Metrics](docs/METRICS.md) / [Roadmap](docs/ROADMAP.md)
 

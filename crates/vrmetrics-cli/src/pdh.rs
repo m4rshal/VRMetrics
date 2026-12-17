@@ -151,48 +151,107 @@ impl Collector for Counters {
         if !warm {
             return Ok(vec![]);
         }
-        let cpu = self.name == "cpu";
-        let mut rows = BTreeMap::new();
-        for &key in q.counters.keys() {
-            for (instance, raw) in q.read(key) {
-                if cpu && instance.ends_with(",_Total") {
-                    continue;
-                }
-                if !cpu && instance == "_Total" {
-                    continue;
-                }
-                let Some(value) = convert(key, raw) else {
-                    continue;
-                };
-                let s = match rows.entry(instance.clone()) {
-                    std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::btree_map::Entry::Vacant(e) => {
-                        let mut s = row(if cpu { "system" } else { "disk" })?;
-                        if instance != "_Total" {
-                            s.tags
-                                .insert(if cpu { "core" } else { "disk" }.into(), instance);
-                        }
-                        e.insert(s)
-                    }
-                };
-                s.fields.insert(key.into(), Field::Float(value));
-            }
-        }
-        if cpu {
-            return Ok(rows.into_values().collect());
-        }
-        for s in rows.values_mut() {
-            for (ops, latency) in [
-                ("read_iops", "read_latency_ms"),
-                ("write_iops", "write_latency_ms"),
-            ] {
-                if !matches!(s.fields.get(ops), Some(Field::Float(n)) if *n > 0.) {
-                    s.fields.remove(latency);
-                }
-            }
-        }
-        Ok(rows.into_values().collect())
+        assemble(
+            self.name == "cpu",
+            q.counters.keys().map(|&k| (k, q.read(k))),
+        )
     }
+}
+fn assemble(
+    cpu: bool,
+    counters: impl IntoIterator<Item = (&'static str, Vec<(String, f64)>)>,
+) -> Result<Vec<MetricSample>, Error> {
+    let mut rows = BTreeMap::new();
+    for (key, values) in counters {
+        for (instance, raw) in values {
+            if cpu && instance.ends_with(",_Total") {
+                continue;
+            }
+            if !cpu && instance == "_Total" {
+                continue;
+            }
+            let Some(value) = convert(key, raw) else {
+                continue;
+            };
+            let s = match rows.entry(instance.clone()) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let mut s = row(if cpu { "system" } else { "disk" })?;
+                    if instance != "_Total" {
+                        s.tags
+                            .insert(if cpu { "core" } else { "disk" }.into(), instance);
+                    }
+                    e.insert(s)
+                }
+            };
+            s.fields.insert(key.into(), Field::Float(value));
+        }
+    }
+    if cpu {
+        return Ok(rows.into_values().collect());
+    }
+    for s in rows.values_mut() {
+        for (ops, latency) in [
+            ("read_iops", "read_latency_ms"),
+            ("write_iops", "write_latency_ms"),
+        ] {
+            if !matches!(s.fields.get(ops), Some(Field::Float(n)) if *n > 0.) {
+                s.fields.remove(latency);
+            }
+        }
+    }
+    Ok(rows.into_values().collect())
+}
+#[test]
+fn disk_membership_and_failures_are_local() {
+    let first = assemble(
+        false,
+        [
+            (
+                "read_iops",
+                vec![
+                    ("0 C:".into(), 0.),
+                    ("1 D:".into(), 3.),
+                    ("_Total".into(), 3.),
+                ],
+            ),
+            (
+                "read_latency_ms",
+                vec![("0 C:".into(), 0.), ("1 D:".into(), 0.002)],
+            ),
+            (
+                "write_iops",
+                vec![("0 C:".into(), -1.), ("1 D:".into(), 8.)],
+            ),
+        ],
+    )
+    .unwrap();
+    assert_eq!(first.len(), 2);
+    assert!(!first[0].fields.contains_key("read_latency_ms"));
+    assert!(!first[0].fields.contains_key("write_iops"));
+    assert_eq!(first[1].fields["read_latency_ms"], Field::Float(2.));
+    let next = assemble(false, [("read_iops", vec![("2 E:".into(), 4.)])]).unwrap();
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].tags["disk"], "2 E:");
+}
+#[test]
+fn total_and_grouped_cores() {
+    let rows = assemble(
+        true,
+        [(
+            "cpu_usage_pct",
+            vec![
+                ("_Total".into(), 12.),
+                ("0,_Total".into(), 13.),
+                ("0,0".into(), 13.),
+                ("1,0".into(), 11.),
+            ],
+        )],
+    )
+    .unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.iter().filter(|s| s.tags.is_empty()).count(), 1);
+    assert_eq!(rows[0].tags["core"], "0,0");
 }
 #[test]
 fn units_and_invalid_values() {

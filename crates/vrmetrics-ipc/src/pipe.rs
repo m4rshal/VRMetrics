@@ -85,13 +85,17 @@ unsafe fn sid_string(sid: PSID) -> io::Result<String> {
         String::from_utf16(std::slice::from_raw_parts(p, n)).map_err(|_| invalid())
     }
 }
-fn path(sid: &str, role: &str) -> Vec<u16> {
+fn test_id() -> Option<u32> {
     // Debug の実機試験だけを既存の Release プロセスから分離する。
-    #[cfg(debug_assertions)]
-    if let Some(id) = std::env::var("VRMETRICS_TEST_ID")
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var("VRMETRICS_TEST_ID")
         .ok()
         .and_then(|s| s.parse::<u32>().ok())
-    {
+}
+fn path(sid: &str, role: &str, id: Option<u32>) -> Vec<u16> {
+    if let Some(id) = id {
         return wide(&format!(r"\\.\pipe\VRMetrics-{role}-{sid}-test-{id}"));
     }
     wide(&format!(r"\\.\pipe\VRMetrics-{role}-{sid}"))
@@ -128,7 +132,7 @@ impl Server {
                 bInheritHandle: 0,
             };
             let raw = CreateNamedPipeW(
-                path(&sid, role).as_ptr(),
+                path(&sid, role, test_id()).as_ptr(),
                 PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_MESSAGE
                     | PIPE_READMODE_MESSAGE
@@ -221,12 +225,19 @@ fn verify_owner(h: &OwnedHandle, sid: &str) -> io::Result<()> {
 }
 /// 1回だけ受信し、失敗時の再接続は次回の呼び出しに委ねる。
 pub fn read_snapshot() -> io::Result<Snapshot> {
+    read_from(test_id())
+}
+#[cfg(debug_assertions)]
+pub fn read_test_snapshot(id: u32) -> io::Result<Snapshot> {
+    read_from(Some(id))
+}
+fn read_from(id: Option<u32>) -> io::Result<Snapshot> {
     let role = "collector";
     let sid = current_sid()?;
     // SAFETY: ローカル固定パス、偽装不可、読み取り専用。成功時のみ所有する。
     let handle = unsafe {
         let raw = CreateFileW(
-            path(&sid, role).as_ptr(),
+            path(&sid, role, id).as_ptr(),
             GENERIC_READ,
             0,
             null(),

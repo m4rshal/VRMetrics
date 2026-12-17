@@ -1,11 +1,11 @@
 # Metrics
-初期仕様（実装済みを意味しない）。snake_case、容量bytes、時間ms、温度C、電力W、クロックMHz、比率0–100。整数はi64、実数は有限f64。欠損値はfield省略。時刻はUnix epoch nanoseconds。
+[Phase 3 の収集範囲](SYSTEM_COLLECTOR.md) 以外は初期仕様。snake_case、容量bytes、時間ms、温度C、電力W、クロックMHz、比率0–100。整数はi64、実数は有限f64。欠損値はfield省略。時刻はUnix epoch nanoseconds。
 
 | measurement | fields (例) |
 |---|---|
-| system | cpu_usage_pct, ram_used_bytes, ram_total_bytes, commit_used_bytes, pagefile_used_bytes |
-| disk | read_bytes_sec, write_bytes_sec, read_iops, write_iops |
-| network | rx_bytes_sec, tx_bytes_sec |
+| system | cpu_usage_pct, ram_used_bytes, ram_total_bytes, ram_available_bytes, ram_usage_pct, commit_used_bytes, commit_limit_bytes, pagefile_used_bytes, pagefile_total_bytes, pagefile_usage_pct |
+| disk | read_bytes_sec, write_bytes_sec, read_iops, write_iops, read_latency_ms, write_latency_ms, active_pct |
+| network | rx_bytes_sec, tx_bytes_sec, rx_packets_sec, tx_packets_sec |
 | gpu | utilization_pct, vram_used_bytes, temperature_c, power_w |
 | process | cpu_usage_pct, working_set_bytes, dedicated_vram_bytes |
 | steamvr | fps_mean, gpu_frametime_p95_ms, dropped_frames, reprojected_frames |

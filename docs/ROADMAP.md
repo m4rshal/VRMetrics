@@ -10,7 +10,8 @@
 - [x] Phase 2 最終実機 QA 全7項目 PASS
 - [x] Phase 3.1〜3.5 CPU、Memory、Disk、Network と常駐収集
 - [x] Phase 3.6 Overview と System の実測表示
-- [ ] Phase 3.7 実機比較と負荷測定
+- [x] Phase 3.7 [Performance Monitor 比較と負荷測定](SYSTEM_COLLECTOR.md)、再接続試験
+- [ ] Phase 3.7 タスクマネージャーとの画面比較
 - [ ] Phase 4 GPUI dashboard / tray
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing

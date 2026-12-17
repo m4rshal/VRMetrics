@@ -1,4 +1,6 @@
-# Windows 取得検証
+# Windows 取得検証（Phase 1.3 時点）
+
+Phase 3 で診断例と常駐 Collector の実装を共通化した。[現在の仕様と試験結果](SYSTEM_COLLECTOR.md) を参照。
 
 Windows x64 で `cargo run -p vrmetrics-cli --example system` を実行する。約1秒の単発診断で、取得した値だけを stderr に出す。通常の CLI には組み込まない。windows-rs 0.62.2（MIT / Apache-2.0、Microsoft の更新を2026-12-17確認）を開発依存に限定した。
 

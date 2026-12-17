@@ -6,11 +6,11 @@ Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl
 
 ## 収集と障害分離
 
-- 1 Collector に1スレッド。初回は即時、その後は1秒周期。現在の実データは GetPerformanceInfo による RAM 使用量と Commit 使用量。取得時刻は Unix epoch ナノ秒。
+- 1 Collector に1スレッド。初回は即時、その後は1秒周期。現在は [SystemCollector](SYSTEM_COLLECTOR.md) の CPU・メモリ・物理ディスク・NIC を別々に実行する。取得時刻は Unix epoch ナノ秒。
 - 共有キューは16バッチ。満杯なら新着バッチを破棄し dropped を加算する。収集側は送信待ちしない。
 - Host だけが Snapshot を更新する。sequence は更新・失効ごとに増え、プロセス再起動でリセットする。直近の成功から3秒で Stale とし値を消す。非有限値は除外する。
 - 取得エラーは Failed として次周期に再試行する。panic は当該ワーカーだけを停止する。プロセス全体の abort、メモリ破壊は対象外。停止時は全ワーカーを起こし、合計2秒を上限に終了を待つ。
-- `cargo test --workspace` の lifecycle は CLI の子プロセスを起動し、テスト自身が起動した PID だけを強制終了する。通常の Collector と同じユーザー別パイプを使うため、テスト前に同一ユーザーの Collector を終了しておく。
+- `cargo test --workspace` の lifecycle は CLI の子プロセスを起動し、テスト自身が起動した PID だけを強制終了する。Debug 版の lifecycle と GUI 試験は PID 別の検証用パイプを使用する。Release 版では検証用の名前を無効化する。
 
 ## Named Pipe v1
 
