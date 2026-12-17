@@ -11,7 +11,8 @@
 - [x] Phase 3.1〜3.5 CPU、Memory、Disk、Network と常駐収集
 - [x] Phase 3.6 Overview と System の実測表示
 - [x] Phase 3.7 [Performance Monitor 比較と負荷測定](SYSTEM_COLLECTOR.md)、再接続試験
-- [ ] Phase 3.7 タスクマネージャーとの画面比較
+- [x] Phase 3.7 タスクマネージャーと RAM・Commit を画面比較
+- [ ] Phase 3.7 CPU の画面比較（旧 Collector の画像では取得不能）
 - [ ] Phase 4 GPUI dashboard / tray
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing

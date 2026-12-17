@@ -75,6 +75,12 @@ fn core_order(s: &MetricSample) -> (u32, u32) {
 impl DisplayState {
     pub fn status(&self) -> String {
         match &self.0 {
+            // 起動直後はメモリだけ届くことがある。複数周期続いた場合のみ案内する。
+            Some(s)
+                if s.sequence >= 4 && s.sources.len() == 1 && s.sources.contains_key("memory") =>
+            {
+                "Connected  /  Memory only  /  Check Collector version".into()
+            }
             Some(s) => format!(
                 "Connected  /  Snapshot {}  /  Dropped {}",
                 s.sequence, s.dropped
@@ -223,6 +229,26 @@ mod tests {
             .insert("memory".into(), Source::Stale);
         assert_eq!(state.sections(true)[0].rows[1].1, NA);
         assert_eq!(DisplayState::default().sections(false)[0].rows[1].1, NA);
+    }
+    #[test]
+    fn memory_only_notice_skips_startup_and_clears_on_reconnect() {
+        let mut snapshot = Snapshot {
+            sequence: 1,
+            ..Default::default()
+        };
+        snapshot
+            .sources
+            .insert("memory".into(), Source::Ready(vec![]));
+        let mut view = DisplayState(Some(snapshot));
+        assert!(!view.status().contains("Memory only"));
+        view.0.as_mut().unwrap().sequence = 553;
+        assert!(view.status().contains("Memory only"));
+        view.0
+            .as_mut()
+            .unwrap()
+            .sources
+            .insert("cpu".into(), Source::Ready(vec![]));
+        assert!(!view.status().contains("Memory only"));
     }
     #[test]
     fn display_units() {
