@@ -1,0 +1,8 @@
+[package]
+name = "vrmetrics-desktop"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+gpui = "=0.3.0"
+gpui_platform = "=0.3.0"
