@@ -1,6 +1,6 @@
 # GPUI PoC
 
-公式 GPUI 0.3.0 と gpui_platform 0.3.0 を固定。GPUI Kitは後続で検証する。Collectorとは独立したプロセスであり、画面は仮表示。メトリクスの捏造はしない。
+公式 GPUI 0.3.0 と gpui_platform 0.3.0 を固定。[GPUI Kit](https://github.com/longbridge/gpui-kit) 1.0.0（Apache-2.0、2026-12-17 に更新を確認）の gpui-pre のみ有効化。標準部品集とアセットは未使用。Collectorとは独立したプロセスであり、画面は仮表示。メトリクスの捏造はしない。
 
 参考: https://gpui.rs/docs/
 
@@ -12,4 +12,4 @@
 - Releaseビルドでidle CPU/GPU/RAMを記録（初回は基準値測定、合格閾値は後続で決定）
 - Cargo.lockを更新・commitする
 
-CI成功・実機起動は未確認。
+PR #2 の CI は両方成功。1.2 の Windows Debug でウィンドウ生成・応答・通常終了を確認。クリック操作と DPI は未確認。
