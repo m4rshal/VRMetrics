@@ -14,7 +14,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p vrmetrics-cli
 ```
-Collector の終了は Ctrl+C。stdout は Line Protocol 専用。
+別の端末で `cargo run -p vrmetrics-desktop` を実行すると、Overview と System に実測メモリを表示する。起動順は任意。GUI を閉じても Collector は継続する。Collector の終了は Ctrl+C。stdout は Line Protocol 専用。
 
 [Architecture](docs/ARCHITECTURE.md) / [Metrics](docs/METRICS.md) / [Roadmap](docs/ROADMAP.md)
 
@@ -23,4 +23,4 @@ Collector の終了は Ctrl+C。stdout は Line Protocol 専用。
 - [SteamVR 接続とフレームタイミング](docs/OPENVR_POC.md)
 - [デスクトップ負荷の計測結果と手順](docs/BENCHMARK.md)
 
-診断用 example は stderr に出力する。UI へのデータ転送は Phase 2 以降。
+診断用 example は stderr に出力する。常駐 Collector と独立した単発診断に使用する。

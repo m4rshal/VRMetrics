@@ -18,6 +18,20 @@ Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl
 
 1接続で1メッセージ。先頭4バイトが ASCII の VRMS、次の1バイトが版番号 1、残りが UTF-8 JSON の Snapshot。メッセージ境界はパイプが保持し、合計上限は 65,536 バイト。未知の版、壊れた JSON、上限超過は採用しない。Host は50 ms 間隔で非ブロッキング処理し、送信後350 ms で接続を解放する。クライアントの受信待ちは500 ms。GUI が切断しても次の収集は継続する。
 
+## GPUI と実機検証
+
+`cargo run -p vrmetrics-desktop` で起動する。GUI の二重起動は同じ SID の desktop 専用パイプで拒否する。Collector の起動や停止は行わない。バックグラウンドで受信し、完了から1秒後に再試行する。接続が切れた場合は前回の表示値を破棄する。Overview は RAM、System は RAM と Commit を GiB で表示する。
+
+リポジトリ直下で `cargo build --workspace` の後、他の VRMetrics プロセスがない状態で Windows PowerShell から `./scripts/phase2-smoke.ps1` を実行する。テストが起動したプロセスに限り強制終了を含む。ログは target/debug 内。
+
+Windows 実機で次を確認した。
+
+- GUI 先行起動、ウィンドウ応答、GUI の二重起動拒否。
+- Collector 起動後の接続、強制終了による切断、再起動時の自動再接続を GUI の stderr で確認。
+- GUI 通常終了（終了コード 0）と強制終了の後、同じ Collector へ再起動した GUI が接続。
+- GUI の stdout は全試行で空。CLI の時間指定終了と強制終了後の再起動は lifecycle テストで検証。
+- 実パイプの DACL を読み戻し、対象 SID の許可 ACE 1件を確認。別ユーザーでの実接続、Ctrl+C の手動入力、画面上の数値の目視照合、長時間の連続運用は未検証。
+
 ## 依存
 
 既存のロックファイルにある serde、serde_json、windows-sys、windows を直接利用。いずれも MIT または Apache-2.0。2026年12月の上流更新と Windows ビルドを確認した。GPUI は desktop のみ。

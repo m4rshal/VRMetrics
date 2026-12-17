@@ -6,7 +6,7 @@
 - [x] 1.4 OpenVR 起動・終了・再接続、Frame Timing を実機確認（OPENVR_POC.md）
 - [x] 1.5 Debug / Release の表示・非表示と終了時間を実測（BENCHMARK.md）
 - [x] Phase 2.1 Collector Host、bounded queue、Snapshot、Named Pipe、CLI ライフサイクル
-- [ ] Phase 2.2 GPUI クライアントと再接続
+- [x] Phase 2.2 [GPUI クライアントと再接続](COLLECTOR_HOST.md)、終了・再起動試験
 - [ ] Phase 3 SystemCollectorと実機比較
 - [ ] Phase 4 GPUI dashboard / tray
 - [ ] Phase 5 GPU collector
