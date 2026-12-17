@@ -18,7 +18,11 @@ mod desktop {
                 .bg(rgb(0x101827))
                 .text_color(rgb(0xe2e8f0))
                 .child(div().text_3xl().child("VRMetrics"))
-                .child(div().text_color(rgb(0x94a3b8)).child("VR Performance & Telemetry"))
+                .child(
+                    div()
+                        .text_color(rgb(0x94a3b8))
+                        .child("VR Performance & Telemetry"),
+                )
                 .child(
                     div()
                         .bg(rgb(0x1e293b))
