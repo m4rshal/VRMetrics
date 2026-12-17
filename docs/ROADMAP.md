@@ -4,7 +4,7 @@
 - [ ] 1.2 UI 基盤実装済み。画面切り替え、DPI、リサイズの確認待ち
 - [x] 1.3 [Windows API](SYSTEM_POC.md) の6系統を実機で取得
 - [x] 1.4 OpenVR 起動・終了・再接続、Frame Timing を実機確認（OPENVR_POC.md）
-- [ ] 1.5 Debug / Release 負荷比較
+- [x] 1.5 Debug / Release の表示・非表示と終了時間を実測（BENCHMARK.md）
 - [ ] Phase 2 Collector host、bounded queue、IPC、ライフサイクル
 - [ ] Phase 3 SystemCollectorと実機比較
 - [ ] Phase 4 GPUI dashboard / tray

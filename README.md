@@ -17,3 +17,10 @@ cargo run -p vrmetrics-cli
 CLIは現時点では起動確認のみ（stdoutにはメトリクス以外を出さない）。
 
 [Architecture](docs/ARCHITECTURE.md) / [Metrics](docs/METRICS.md) / [Roadmap](docs/ROADMAP.md)
+
+## Phase 1 の実機検証
+- [Windows システム指標](docs/SYSTEM_POC.md)
+- [SteamVR 接続とフレームタイミング](docs/OPENVR_POC.md)
+- [デスクトップ負荷の計測結果と手順](docs/BENCHMARK.md)
+
+診断用 example は stderr に出力する。UI へのデータ転送は Phase 2 以降。
