@@ -1,7 +1,5 @@
 #[cfg(any(windows, test))]
 mod host;
-#[cfg(windows)]
-mod memory;
 
 #[cfg(not(windows))]
 fn main() {
@@ -42,7 +40,7 @@ fn main() -> std::io::Result<()> {
     let mut server = Server::bind()?;
     // SAFETY: コールバックはプロセス終了まで有効で、静的な atomic だけを更新する。
     unsafe { SetConsoleCtrlHandler(Some(signal), true) }?;
-    let mut host = host::Host::start(vec![Box::new(memory::Memory)], 16);
+    let mut host = host::Host::start(vrmetrics_cli::system_collectors(), 16);
     let start = Instant::now();
     while !STOP.load(Ordering::Acquire) && limit.is_none_or(|d| start.elapsed() < d) {
         server.poll(host.snapshot())?;

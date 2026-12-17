@@ -7,7 +7,9 @@
 - [x] 1.5 Debug / Release の表示・非表示と終了時間を実測（BENCHMARK.md）
 - [x] Phase 2.1 Collector Host、bounded queue、Snapshot、Named Pipe、CLI ライフサイクル
 - [x] Phase 2.2 [GPUI クライアントと再接続](COLLECTOR_HOST.md)、終了・再起動試験
-- [ ] Phase 3 SystemCollectorと実機比較
+- [x] Phase 2 最終実機 QA 全7項目 PASS
+- [x] Phase 3.1〜3.5 CPU、Memory、Disk、Network と常駐収集
+- [ ] Phase 3.6〜3.7 GPUI 表示と実機比較
 - [ ] Phase 4 GPUI dashboard / tray
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing

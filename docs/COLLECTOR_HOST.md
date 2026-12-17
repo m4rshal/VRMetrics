@@ -18,6 +18,10 @@ Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl
 
 1接続で1メッセージ。先頭4バイトが ASCII の VRMS、次の1バイトが版番号 1、残りが UTF-8 JSON の Snapshot。メッセージ境界はパイプが保持し、合計上限は 65,536 バイト。未知の版、壊れた JSON、上限超過は採用しない。Host は50 ms 間隔で非ブロッキング処理し、送信後350 ms で接続を解放する。クライアントの受信待ちは500 ms。GUI が切断しても次の収集は継続する。
 
+## Phase 2 最終 QA
+
+ユーザーによる Windows 実機 QA は全7項目 PASS。PR #4 を 4a4e891 で main に統合。以下は Phase 2 時点の実装・試験記録。
+
 ## GPUI と実機検証
 
 `cargo run -p vrmetrics-desktop` で起動する。GUI の二重起動は同じ SID の desktop 専用パイプで拒否する。Collector の起動や停止は行わない。バックグラウンドで受信し、完了から1秒後に再試行する。接続が切れた場合は前回の表示値を破棄する。Overview は RAM、System は RAM と Commit を GiB で表示する。

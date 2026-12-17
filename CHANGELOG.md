@@ -1,6 +1,8 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 3 — CPU・メモリ・物理ディスク・NIC を1秒周期で個別収集し Snapshot に統合。
+- Phase 2 最終実機 QA は全7項目 PASS（ユーザー実施）。
 - Phase 2 — GPUI で RAM・Commit の実測表示、切断時の欠損表示、自動再接続、GUI の二重起動防止を追加。
 - Phase 2 — Collector Host、メモリ収集、上限付きキュー、Snapshot、ユーザー別 Named Pipe を追加。
 - Phase 1 の GUI 実機 QA 全10項目 PASS（ユーザー実施）。

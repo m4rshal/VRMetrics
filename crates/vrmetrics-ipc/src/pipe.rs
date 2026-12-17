@@ -86,6 +86,14 @@ unsafe fn sid_string(sid: PSID) -> io::Result<String> {
     }
 }
 fn path(sid: &str, role: &str) -> Vec<u16> {
+    // Debug の実機試験だけを既存の Release プロセスから分離する。
+    #[cfg(debug_assertions)]
+    if let Some(id) = std::env::var("VRMETRICS_TEST_ID")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+    {
+        return wide(&format!(r"\\.\pipe\VRMetrics-{role}-{sid}-test-{id}"));
+    }
     wide(&format!(r"\\.\pipe\VRMetrics-{role}-{sid}"))
 }
 

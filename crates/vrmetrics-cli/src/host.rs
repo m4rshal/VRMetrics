@@ -14,7 +14,10 @@ use vrmetrics_ipc::{Snapshot, Source};
 
 const PERIOD: Duration = Duration::from_secs(1);
 const TTL: Duration = Duration::from_secs(3);
-type Worker = Box<dyn Collector + Send>;
+#[cfg(windows)]
+use vrmetrics_cli::Factory as Worker;
+#[cfg(not(windows))]
+type Worker = Box<dyn FnOnce() -> Box<dyn Collector> + Send>;
 struct Update {
     name: String,
     sampled: Instant,
@@ -76,12 +79,13 @@ impl Host {
             rx,
             store: Store::default(),
         };
-        for mut c in collectors {
-            let name = c.name().to_owned();
+        for create in collectors {
             let stop = host.stop.clone();
             let dropped = host.dropped.clone();
             let tx = tx.clone();
             host.workers.push(thread::spawn(move || {
+                let mut c = create();
+                let name = c.name().to_owned();
                 while !stop.load(Ordering::Acquire) {
                     let start = Instant::now();
                     let source = sample(&mut *c);
@@ -158,7 +162,7 @@ mod tests {
     fn workers() -> Vec<Worker> {
         ["panic", "error", "ok"]
             .into_iter()
-            .map(|s| Box::new(Fake(s)) as Worker)
+            .map(|s| Box::new(move || Box::new(Fake(s)) as Box<dyn Collector>) as Worker)
             .collect()
     }
     #[test]
