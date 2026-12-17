@@ -65,7 +65,123 @@ mod desktop {
         },
     ];
 
-    struct Dashboard(Page);
+    use std::time::Duration;
+    use vrmetrics_core::Field;
+    use vrmetrics_ipc::{Snapshot, Source};
+
+    #[derive(Default, PartialEq)]
+    struct DisplayState {
+        sequence: Option<u64>,
+        dropped: u64,
+        ram: Option<i64>,
+        commit: Option<i64>,
+    }
+    impl DisplayState {
+        fn from_snapshot(s: Snapshot) -> Self {
+            let bytes = |key: &str| -> Option<i64> {
+                let Source::Ready(rows) = s.sources.get("memory")? else {
+                    return None;
+                };
+                let row = rows.iter().find(|r| r.measurement == "system")?;
+                match row.fields.get(key)? {
+                    Field::Integer(n) if *n >= 0 => Some(*n),
+                    _ => None,
+                }
+            };
+            Self {
+                sequence: Some(s.sequence),
+                dropped: s.dropped,
+                ram: bytes("ram_used_bytes"),
+                commit: bytes("commit_used_bytes"),
+            }
+        }
+        fn status(&self) -> String {
+            match self.sequence {
+                Some(seq) => format!("Connected  /  Snapshot {seq}  /  Dropped {}", self.dropped),
+                None => "Collector offline  /  Retrying…".into(),
+            }
+        }
+        fn value(&self, label: &str) -> String {
+            let bytes = match label {
+                "RAM used" => self.ram,
+                "Commit" => self.commit,
+                _ => None,
+            };
+            bytes
+                .map(|n| format!("{:.2} GiB", n as f64 / 1073741824.))
+                .unwrap_or_else(|| "Unavailable".into())
+        }
+    }
+
+    struct Dashboard {
+        page: Page,
+        state: DisplayState,
+    }
+    impl Dashboard {
+        fn new(cx: &mut Context<Self>) -> Self {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let next = cx
+                        .background_executor()
+                        .spawn(async {
+                            vrmetrics_ipc::read_snapshot()
+                                .map(DisplayState::from_snapshot)
+                                .unwrap_or_default()
+                        })
+                        .await;
+                    if this
+                        .update(cx, |view, cx| {
+                            if view.state != next {
+                                if view.state.sequence.is_some() != next.sequence.is_some() {
+                                    eprintln!(
+                                        "Collector {}",
+                                        if next.sequence.is_some() {
+                                            "connected"
+                                        } else {
+                                            "disconnected"
+                                        }
+                                    );
+                                }
+                                view.state = next;
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                }
+            })
+            .detach();
+            Self {
+                page: PAGES[0],
+                state: DisplayState::default(),
+            }
+        }
+    }
+    #[test]
+    fn missing_is_distinct_from_observed_zero() {
+        let mut s = Snapshot::default();
+        s.sources.insert(
+            "memory".into(),
+            Source::Ready(vec![vrmetrics_core::MetricSample {
+                measurement: "system".into(),
+                tags: Default::default(),
+                fields: [("ram_used_bytes".into(), Field::Integer(0))].into(),
+                timestamp_ns: 1,
+            }]),
+        );
+        let display = DisplayState::from_snapshot(s.clone());
+        assert_eq!(display.value("RAM used"), "0.00 GiB");
+        assert_eq!(display.value("Commit"), "Unavailable");
+        s.sources.insert("memory".into(), Source::Stale);
+        assert_eq!(
+            DisplayState::from_snapshot(s).value("RAM used"),
+            "Unavailable"
+        );
+        assert_eq!(DisplayState::default().value("RAM used"), "Unavailable");
+    }
     impl Render for Dashboard {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let nav = div()
@@ -86,7 +202,7 @@ mod desktop {
                         .child("VRMetrics"),
                 )
                 .children(PAGES.iter().copied().map(|page| {
-                    let active = self.0.title == page.title;
+                    let active = self.page.title == page.title;
                     div()
                         .id(page.title)
                         .rounded_md()
@@ -97,7 +213,7 @@ mod desktop {
                         .bg(rgb(if active { SELECTED } else { PANEL }))
                         .hover(|s| s.bg(rgb(SELECTED)))
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.0 = page;
+                            view.page = page;
                             cx.notify();
                         }))
                         .child(page.title)
@@ -108,15 +224,15 @@ mod desktop {
                 .flex_1()
                 .h_full()
                 .p_6()
-                .child(div().text_2xl().mb_2().child(self.0.title))
+                .child(div().text_2xl().mb_2().child(self.page.title))
                 .child(
                     div()
                         .text_sm()
                         .text_color(rgb(MUTED))
                         .mb_6()
-                        .child("Preview  /  No collector connected"),
+                        .child(self.state.status()),
                 )
-                .children(self.0.rows.iter().map(|&label| {
+                .children(self.page.rows.iter().map(|&label| {
                     div()
                         .rounded_md()
                         .bg(rgb(PANEL))
@@ -127,7 +243,12 @@ mod desktop {
                         .items_center()
                         .justify_between()
                         .child(label)
-                        .child(div().text_sm().text_color(rgb(MUTED)).child("Unavailable"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(MUTED))
+                                .child(self.state.value(label)),
+                        )
                 }));
             div()
                 .size_full()
@@ -160,7 +281,7 @@ mod desktop {
                         ..Default::default()
                     },
                     cx,
-                    |_, cx| cx.new(|_| Dashboard(PAGES[0])),
+                    |_, cx| cx.new(Dashboard::new),
                 )
                 .detach_and_log_err(cx);
                 cx.activate(true);
@@ -169,8 +290,10 @@ mod desktop {
 }
 
 #[cfg(windows)]
-fn main() {
+fn main() -> std::io::Result<()> {
+    let _guard = vrmetrics_ipc::desktop_guard()?;
     desktop::run();
+    Ok(())
 }
 
 #[cfg(not(windows))]

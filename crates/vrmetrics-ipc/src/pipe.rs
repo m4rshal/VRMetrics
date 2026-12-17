@@ -1,0 +1,317 @@
+use super::Snapshot;
+use std::{
+    io,
+    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Security::{Authorization::*, *},
+    Storage::FileSystem::*,
+    System::{Pipes::*, Threading::*},
+};
+
+const MAX: usize = 64 * 1024;
+const HEADER: &[u8; 5] = b"VRMS\x01";
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid snapshot frame")
+}
+fn encode(snapshot: &Snapshot) -> io::Result<Vec<u8>> {
+    let mut frame = HEADER.to_vec();
+    serde_json::to_writer(&mut frame, snapshot)?;
+    if frame.len() > MAX {
+        return Err(invalid());
+    }
+    Ok(frame)
+}
+fn decode(frame: &[u8]) -> io::Result<Snapshot> {
+    if frame.len() > MAX {
+        return Err(invalid());
+    }
+    Ok(serde_json::from_slice(
+        frame.strip_prefix(HEADER).ok_or_else(invalid)?,
+    )?)
+}
+fn check(ok: i32) -> io::Result<()> {
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+struct Local(*mut std::ffi::c_void);
+impl Drop for Local {
+    fn drop(&mut self) {
+        // SAFETY: 各 API が LocalAlloc で返した領域を一度だけ解放する。
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+
+fn current_sid() -> io::Result<String> {
+    // SAFETY: 成功時のみハンドルを所有。TOKEN_USER と最大 SID を格納できる
+    // 整列済み領域を確保し、バッファが有効な間に SID を文字列にコピーする。
+    unsafe {
+        let mut raw = null_mut();
+        check(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw))?;
+        let token = OwnedHandle::from_raw_handle(raw);
+        let mut data = [0usize; 32];
+        let mut len = 0;
+        check(GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            data.as_mut_ptr().cast(),
+            size_of_val(&data) as u32,
+            &mut len,
+        ))?;
+        sid_string((*data.as_ptr().cast::<TOKEN_USER>()).User.Sid)
+    }
+}
+unsafe fn sid_string(sid: PSID) -> io::Result<String> {
+    let mut p = null_mut();
+    // SAFETY: 呼び出し元は有効な SID を保持する。変換結果は終端付き UTF-16。
+    unsafe {
+        check(ConvertSidToStringSidW(sid, &mut p))?;
+        let _allocation = Local(p.cast());
+        let mut n = 0;
+        while *p.add(n) != 0 {
+            n += 1;
+        }
+        String::from_utf16(std::slice::from_raw_parts(p, n)).map_err(|_| invalid())
+    }
+}
+fn path(sid: &str, role: &str) -> Vec<u16> {
+    wide(&format!(r"\\.\pipe\VRMetrics-{role}-{sid}"))
+}
+
+/// GUI 専用の名前をプロセス寿命中だけ占有する。収集用パイプとは別。
+pub fn desktop_guard() -> io::Result<OwnedHandle> {
+    Ok(Server::bind_role("desktop")?.handle)
+}
+pub struct Server {
+    handle: OwnedHandle,
+    sent: Option<Instant>,
+}
+impl Server {
+    pub fn bind() -> io::Result<Self> {
+        Self::bind_role("collector")
+    }
+    fn bind_role(role: &str) -> io::Result<Self> {
+        let sid = current_sid()?;
+        let sddl = wide(&format!("O:{sid}D:P(A;;GA;;;{sid})"));
+        let mut sd = null_mut();
+        // SAFETY: 名前と保護 DACL は生成呼び出し中有効。継承は無効。
+        unsafe {
+            check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                null_mut(),
+            ))?;
+            let _allocation = Local(sd);
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
+            let raw = CreateNamedPipeW(
+                path(&sid, role).as_ptr(),
+                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                PIPE_TYPE_MESSAGE
+                    | PIPE_READMODE_MESSAGE
+                    | PIPE_NOWAIT
+                    | PIPE_REJECT_REMOTE_CLIENTS,
+                1,
+                MAX as u32,
+                0,
+                0,
+                &sa,
+            );
+            if raw == INVALID_HANDLE_VALUE {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self {
+                handle: OwnedHandle::from_raw_handle(raw),
+                sent: None,
+            })
+        }
+    }
+    pub fn poll(&mut self, snapshot: &Snapshot) -> io::Result<()> {
+        let h = self.handle.as_raw_handle();
+        // SAFETY: 単一スレッドが非重複 I/O を行い、書き込み中は frame を保持する。
+        unsafe {
+            if let Some(at) = self.sent {
+                if at.elapsed() >= Duration::from_millis(350) {
+                    DisconnectNamedPipe(h);
+                    self.sent = None;
+                }
+                return Ok(());
+            }
+            if ConnectNamedPipe(h, null_mut()) != 0 {
+                return Ok(());
+            }
+            match GetLastError() {
+                ERROR_PIPE_LISTENING => return Ok(()),
+                ERROR_NO_DATA | ERROR_BROKEN_PIPE => {
+                    DisconnectNamedPipe(h);
+                    return Ok(());
+                }
+                ERROR_PIPE_CONNECTED => {}
+                code => return Err(io::Error::from_raw_os_error(code as i32)),
+            }
+            let Ok(frame) = encode(snapshot) else {
+                DisconnectNamedPipe(h);
+                return Ok(());
+            };
+            let mut written = 0;
+            if WriteFile(
+                h,
+                frame.as_ptr(),
+                frame.len() as u32,
+                &mut written,
+                null_mut(),
+            ) == 0
+                || written as usize != frame.len()
+            {
+                DisconnectNamedPipe(h);
+            } else {
+                self.sent = Some(Instant::now());
+            }
+        }
+        Ok(())
+    }
+}
+fn verify_owner(h: &OwnedHandle, sid: &str) -> io::Result<()> {
+    let mut owner = null_mut();
+    let mut sd = null_mut();
+    // SAFETY: 所有者 SID は sd の解放前だけ参照する。
+    unsafe {
+        let status = GetSecurityInfo(
+            h.as_raw_handle(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut sd,
+        );
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let _allocation = Local(sd);
+        if owner.is_null() || sid_string(owner)? != sid {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+    }
+    Ok(())
+}
+/// 1回だけ受信し、失敗時の再接続は次回の呼び出しに委ねる。
+pub fn read_snapshot() -> io::Result<Snapshot> {
+    let role = "collector";
+    let sid = current_sid()?;
+    // SAFETY: ローカル固定パス、偽装不可、読み取り専用。成功時のみ所有する。
+    let handle = unsafe {
+        let raw = CreateFileW(
+            path(&sid, role).as_ptr(),
+            GENERIC_READ,
+            0,
+            null(),
+            OPEN_EXISTING,
+            SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
+            null_mut(),
+        );
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        OwnedHandle::from_raw_handle(raw)
+    };
+    verify_owner(&handle, &sid)?;
+    let h = handle.as_raw_handle();
+    let start = Instant::now();
+    loop {
+        let mut available = 0;
+        // SAFETY: 読み手は1つ。受信領域は確認したバイト数に制限する。
+        unsafe {
+            check(PeekNamedPipe(
+                h,
+                null_mut(),
+                0,
+                null_mut(),
+                &mut available,
+                null_mut(),
+            ))?;
+            if available as usize > MAX {
+                return Err(invalid());
+            }
+            if available > 0 {
+                let mut frame = vec![0; available as usize];
+                let mut read = 0;
+                check(ReadFile(
+                    h,
+                    frame.as_mut_ptr(),
+                    available,
+                    &mut read,
+                    null_mut(),
+                ))?;
+                if read != available {
+                    return Err(invalid());
+                }
+                return decode(&frame);
+            }
+        }
+        if start.elapsed() > Duration::from_millis(500) {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn acl_contains_only_current_user() {
+        let server = Server::bind_role(&format!("test-{}", std::process::id())).unwrap();
+        let mut sd = null_mut();
+        let mut acl = null_mut();
+        let mut ace = null_mut();
+        // SAFETY: セキュリティ記述子を保持したまま OS が返した DACL の唯一の ACE を調べる。
+        unsafe {
+            assert_eq!(
+                GetSecurityInfo(
+                    server.handle.as_raw_handle(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION,
+                    null_mut(),
+                    null_mut(),
+                    &mut acl,
+                    null_mut(),
+                    &mut sd
+                ),
+                0
+            );
+            let _allocation = Local(sd);
+            assert!(!acl.is_null());
+            assert_eq!((*acl).AceCount, 1);
+            check(GetAce(acl, 0, &mut ace)).unwrap();
+            let allow = ace.cast::<ACCESS_ALLOWED_ACE>();
+            assert_eq!((*allow).Header.AceType, 0);
+            let sid = std::ptr::addr_of_mut!((*allow).SidStart).cast();
+            assert_eq!(sid_string(sid).unwrap(), current_sid().unwrap());
+        }
+    }
+    #[test]
+    fn bounded_versioned_messages() {
+        let frame = encode(&Snapshot::default()).unwrap();
+        assert_eq!(decode(&frame).unwrap(), Snapshot::default());
+        assert!(decode(b"VRMS\x02{}").is_err());
+        assert!(decode(&frame[..frame.len() - 1]).is_err());
+        assert!(decode(&vec![0; MAX + 1]).is_err());
+    }
+}

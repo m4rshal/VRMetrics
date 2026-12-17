@@ -5,3 +5,5 @@ edition.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 gpui-kit = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
+vrmetrics-core.workspace = true
+vrmetrics-ipc.workspace = true

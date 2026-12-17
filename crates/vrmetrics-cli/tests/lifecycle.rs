@@ -1,0 +1,61 @@
+#![cfg(windows)]
+use std::{
+    process::{Child, Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use vrmetrics_ipc::{Source, read_snapshot};
+
+fn command(seconds: &str) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_vrmetrics-cli"));
+    cmd.args(["--run-for", seconds]).stdout(Stdio::piped());
+    cmd
+}
+struct OwnedChild(Child);
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        if self.0.try_wait().unwrap().is_none() {
+            let _ = self.0.kill();
+        }
+        let _ = self.0.wait();
+    }
+}
+fn wait_ready(child: &mut Child) -> u64 {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "test host exited; is another collector running?"
+        );
+        let result = read_snapshot();
+        if let Ok(ref snapshot) = result
+            && let Some(Source::Ready(rows)) = snapshot.sources.get("memory")
+            && rows.iter().any(|r| r.fields.contains_key("ram_used_bytes"))
+        {
+            return snapshot.sequence;
+        }
+        assert!(Instant::now() < end, "no snapshot: {result:?}");
+        sleep(Duration::from_millis(80));
+    }
+}
+
+#[test]
+fn normal_exit_crash_and_restart() {
+    let mut host = OwnedChild(command("12").spawn().unwrap());
+    let first = wait_ready(&mut host.0);
+    let duplicate = command("1").output().unwrap();
+    assert!(!duplicate.status.success());
+    assert!(duplicate.stdout.is_empty());
+    sleep(Duration::from_millis(1100));
+    assert!(wait_ready(&mut host.0) > first);
+    host.0.kill().unwrap();
+    assert!(!host.0.wait().unwrap().success());
+    assert!(read_snapshot().is_err());
+    let mut next = OwnedChild(command("2").spawn().unwrap());
+    wait_ready(&mut next.0);
+    assert!(next.0.wait().unwrap().success());
+    assert!(read_snapshot().is_err());
+    let final_run = command("1").output().unwrap();
+    assert!(final_run.status.success());
+    assert!(final_run.stdout.is_empty());
+}

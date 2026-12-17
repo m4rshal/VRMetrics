@@ -1,6 +1,9 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 2 — GPUI で RAM・Commit の実測表示、切断時の欠損表示、自動再接続、GUI の二重起動防止を追加。
+- Phase 2 — Collector Host、メモリ収集、上限付きキュー、Snapshot、ユーザー別 Named Pipe を追加。
+- Phase 1 の GUI 実機 QA 全10項目 PASS（ユーザー実施）。
 - 1.5 — Debug / Release の表示・非表示と終了時間を実測（[計測結果](docs/BENCHMARK.md)）
 - 1.4 — OpenVR 起動・終了・再接続、Frame Timing を実機確認（[検証結果](docs/OPENVR_POC.md)）
 - 1.3 — [Windows API](docs/SYSTEM_POC.md) の6系統を実機で取得
