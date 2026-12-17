@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["crates/vrmetrics-core", "crates/vrmetrics-output", "crates/vrmetrics-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+vrmetrics-core = { path = "crates/vrmetrics-core" }

@@ -1,0 +1,7 @@
+[package]
+name = "vrmetrics-output"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+vrmetrics-core.workspace = true

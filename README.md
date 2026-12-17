@@ -1,1 +1,19 @@
 # VRMetrics
+
+Windows 11向けのSteamVR汎用パフォーマンス・テレメトリ収集ツール。Rust / GPUIで新規開発する。VRChat固有機能は任意のIntegrationとして提供予定。
+
+旧C#版: https://github.com/m4rshal/VRCMetrics
+
+## 開発状況
+Pre-Alpha。現在は共通モデル、Collectorインターフェース、Line Protocol出力の基盤。実機収集・GPUI・IPCは未実装。
+
+## 開発
+```powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p vrmetrics-cli
+```
+CLIは現時点では起動確認のみ（stdoutにはメトリクス以外を出さない）。
+
+[Architecture](docs/ARCHITECTURE.md) / [Metrics](docs/METRICS.md) / [Roadmap](docs/ROADMAP.md)

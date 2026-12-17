@@ -1,0 +1,11 @@
+# 開発規則
+- 日本語のドキュメントとConventional Commits（英語type、日本語summary）。
+- mainは検証済み基準。短命なfeat/fix/test/docsブランチとPRを使用。
+- 他Agentの変更を破棄しない。調査は並列、競合する実装は直列。
+- cargo fmt、clippy、testを実行し、未検証項目を明記する。
+- 精度、低負荷、障害分離、保守性を優先。取得不能値は欠損としゼロで代用しない。
+- stdoutはInflux Line Protocol専用、ログはstderr。
+- VRChatを起動条件にしない。VRChat固有処理はオプション。
+- GPUIはdesktopに隔離し、Collectorに描画依存を持ち込まない。
+- 認証情報を平文保存・ログ出力しない。Windows API/FFIのunsafeは限定し安全条件を記載。
+- 新規依存のライセンス、保守状況、Windows互換性を確認。実機計測は結果を捏造しない。
