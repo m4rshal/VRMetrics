@@ -47,7 +47,11 @@ pub fn line_protocol(sample: &MetricSample) -> Option<String> {
     if fields.is_empty() {
         return None;
     }
-    Some(format!("{line} {} {}", fields.join(","), sample.timestamp_ns))
+    Some(format!(
+        "{line} {} {}",
+        fields.join(","),
+        sample.timestamp_ns
+    ))
 }
 
 #[cfg(test)]
@@ -65,7 +69,10 @@ mod tests {
 
     #[test]
     fn encodes_integer_and_tag() {
-        assert_eq!(line_protocol(&sample()).as_deref(), Some("system,host=pc\\ 1 ram=42i 123"));
+        assert_eq!(
+            line_protocol(&sample()).as_deref(),
+            Some("system,host=pc\\ 1 ram=42i 123")
+        );
     }
 
     #[test]

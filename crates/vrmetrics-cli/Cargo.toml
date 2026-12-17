@@ -2,7 +2,3 @@
 name = "vrmetrics-cli"
 version.workspace = true
 edition.workspace = true
-
-[dependencies]
-vrmetrics-core.workspace = true
-vrmetrics-output.workspace = true
