@@ -2,7 +2,9 @@
 
 ## 起動と停止
 
-Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl+Break で停止する。短い検証には `cargo run -p vrmetrics-cli -- --run-for 10` を使う。サービス登録や管理者権限は不要。CLI が収集を所有し、GUI からは停止できない。stdout は Line Protocol 用に予約し、現段階では出力しない。
+Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl+Break で停止する。短い検証には `cargo run -p vrmetrics-cli -- --run-for 10` を使う。サービス登録や管理者権限は不要。CLI が収集を所有し、GUI からは停止できない。stdout に指標を出力せず、ログは stderr に送る。
+
+Phase 8 の [HTTP Metrics Exporter](ARCHITECTURE.md) は未実装。2026-12-18 10:09 JST に Windows 実機で `127.0.0.1:9800` の TCP 排他待ち受けに成功し、直後に解放した。確認時点でこのアドレスに競合はなかった。ポート使用中の Collector 継続試験は Phase 8 で行う。
 
 ## 収集と障害分離
 

@@ -1,8 +1,9 @@
 # Architecture
 
-Windows 11 x64 / Rust / GPUI。旧C#版は仕様参照のみ。
+Windows 11 x64 / Rust / GPUI・GPUI Kit。旧C#版は仕様参照のみ。個人利用を優先し、マルチユーザー対応は主要機能完成後に進める。
 
-Collectorプロセス → bounded queue → aggregation → local snapshot / Influx Line Protocol → Telegraf → InfluxDB。
+Collector 内の各ワーカーが上限付きキューに計測結果を送り、集約処理が Snapshot Store を更新する。desktop は Named Pipe 経由でスナップショットを読み取る。
+
 GPUI と Collector は別プロセス。[Collector Host と IPC](COLLECTOR_HOST.md) を参照。トレイ常駐時は描画不要。CLI/desktopの二重収集を防止し、GUI終了・異常終了でも収集継続。IPCは同一ユーザーACL、バージョン付きメッセージ、最大サイズ制限を設ける。外部DBは任意。
 
 ## Collector
@@ -11,4 +12,18 @@ VRChat Integrationは独立・既定無効。SteamVRのattach/detachとアプリ
 
 1秒周期を基本とし、SteamVRは重複frame indexを除去して1秒窓で集約する。欠損・非有限値は保存しない。収集不能はCollector単位で隔離。キュー上限とドロップ数を定義し、停止は協調的に行う。
 
-GPUIとOpenVRの依存バージョン・Windows実機負荷はPoCで決定。トークン保管はDPAPIまたはOS資格情報ストア、Telegrafの秘密情報は設定ファイルへ不用意に展開しない。
+## HTTP Metrics Exporter（Phase 8、未実装）
+
+外部ツールからの HTTP Pull に一本化する。GUI 用の Named Pipe は維持する。stdout にはメトリクスを出力せず、ログは stderr に送る。Collector は InfluxDB に直接接続しない。
+
+|項目|仕様|
+|---|---|
+|起動|既定は無効。無効時は待ち受けない|
+|待ち受け|既定は `127.0.0.1`、TCP `9800`。Bind Address と Port は変更可能。全インターフェースを含む LAN 公開は明示設定時のみ|
+|`GET /metrics`|Snapshot Store の最新の計測値を Prometheus Text Format で返す。欠損値をゼロで補わない|
+|`GET /health`|稼働状態を返す|
+|障害時|ポート競合時は Exporter の待ち受け失敗を stderr に記録し、収集・Snapshot 更新・Named Pipe 配信を継続する|
+
+どちらの要求でも Snapshot Store を参照し、再収集しない。リクエストの頻度にかかわらず、システム指標の既定収集周期は1秒とする。
+
+Telegraf 用の取得設定サンプルと Grafana Dashboard JSON を同梱予定。サンプルに認証情報を含めない。トークンの保管には DPAPI または OS 資格情報ストアを使う。

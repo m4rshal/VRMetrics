@@ -17,6 +17,12 @@
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing
 - [ ] Phase 7 process / session
-- [ ] Phase 8 Telegraf実疎通
+- [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）
+  - [ ] 既定無効、`127.0.0.1:9800`、アドレス・ポート変更、LAN 公開の明示設定
+  - [ ] Snapshot Store を使う `GET /metrics` と `GET /health`。連続要求時も再収集しないことを検証
+  - [ ] ポート競合時に収集・IPC が継続することを検証
+  - [ ] Telegraf 設定サンプルと Grafana Dashboard JSON の同梱・疎通確認
 - [ ] Phase 9 optional VRChat integration
 - [ ] Phase 10 自己負荷測定、配布、初回release
+
+個人利用を優先し、マルチユーザー対応は主要機能の完成後に扱う。

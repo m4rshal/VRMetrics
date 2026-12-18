@@ -1,4 +1,6 @@
 # Metrics
+以下は内部の計測モデル。Phase 8 の [HTTP Metrics Exporter](ARCHITECTURE.md) は Snapshot Store の値を Prometheus Text Format に変換して `GET /metrics` で提供する。外部公開用の指標名とラベルの対応は Phase 8 で定義する。
+
 [Phase 3 の収集範囲](SYSTEM_COLLECTOR.md) 以外は初期仕様。snake_case、容量bytes、時間ms、温度C、電力W、クロックMHz、比率0–100。整数はi64、実数は有限f64。欠損値はfield省略。時刻はUnix epoch nanoseconds。
 
 | measurement | fields (例) |

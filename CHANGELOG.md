@@ -1,6 +1,7 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 8 の外部連携設計を HTTP Metrics Exporter に変更。stdout への指標出力計画を廃止し、Prometheus Text Format の HTTP Pull に一本化。HTTP 機能は未実装。
 - ネットワーク収集を実在する物理 NIC に限定。仮想 NIC と取り外し済みの機器を除外。
 - メモリ系統だけを送る旧 Collector との接続時に GUI でバージョン確認を案内。タスクマネージャーとの画面比較を記録。
 - Phase 3 — Performance Monitor の10指標と比較し、検証用 Collector の負荷を記録。機器増減・カウンター欠損の回帰テストを追加。
