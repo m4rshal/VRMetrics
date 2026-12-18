@@ -68,6 +68,24 @@ fn sample(c: &mut dyn Collector) -> Source {
         Err(_) => Source::Panicked,
     }
 }
+pub fn collector_info() -> vrmetrics_ipc::CollectorInfo {
+    vrmetrics_ipc::CollectorInfo {
+        version: env!("CARGO_PKG_VERSION").into(),
+        capabilities: [
+            "cpu",
+            "memory",
+            "disk",
+            "network",
+            "gpu",
+            "gpu_model",
+            "steamvr",
+            "steamvr_present",
+        ]
+        .map(String::from)
+        .into(),
+    }
+}
+
 impl Host {
     pub fn start(collectors: Vec<Worker>, capacity: usize) -> Self {
         assert!(capacity > 0);
@@ -79,21 +97,7 @@ impl Host {
             rx,
             store: Store::default(),
         };
-        host.store.current.collector = Some(vrmetrics_ipc::CollectorInfo {
-            version: env!("CARGO_PKG_VERSION").into(),
-            capabilities: [
-                "cpu",
-                "memory",
-                "disk",
-                "network",
-                "gpu",
-                "gpu_model",
-                "steamvr",
-                "steamvr_present",
-            ]
-            .map(String::from)
-            .into(),
-        });
+        host.store.current.collector = Some(collector_info());
         for create in collectors {
             let stop = host.stop.clone();
             let dropped = host.dropped.clone();

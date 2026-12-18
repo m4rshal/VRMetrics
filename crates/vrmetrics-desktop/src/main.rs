@@ -78,6 +78,7 @@ mod desktop {
         last_gpu: Option<String>,
         message: String,
         busy: bool,
+        last_action: Option<Instant>,
         #[cfg(debug_assertions)]
         renders: u64,
     }
@@ -97,6 +98,7 @@ mod desktop {
                 last_gpu: None,
                 message: String::new(),
                 busy: false,
+                last_action: None,
                 #[cfg(debug_assertions)]
                 renders: 0,
             };
@@ -137,6 +139,18 @@ mod desktop {
                         .await;
                     if this
                         .update(cx, |view, cx| {
+                            if view.busy || view.last_action.is_some_and(|t| t >= start) {
+                                return;
+                            }
+                            if next.0.is_some()
+                                && next.warning().is_none()
+                                && view.message.starts_with("Collector: ")
+                                && (view.state.warning().is_some()
+                                    || view.state.0.is_none()
+                                    || view.message.contains("Restart collector"))
+                            {
+                                view.message.clear();
+                            }
                             if view.state.0.is_some() != next.0.is_some()
                                 || view.state.warning() != next.warning()
                             {
@@ -223,8 +237,18 @@ mod desktop {
                     .await;
                 let _ = this.update(cx, |v, cx| {
                     v.busy = false;
+                    v.last_action = Some(Instant::now());
                     v.message = match result {
-                        Ok(msg) => msg.into(),
+                        Ok(outcome) => {
+                            v.state = DisplayState(outcome.snapshot);
+                            outcome.message.into()
+                        }
+                        Err(e)
+                            if e.to_string().contains("Use Restart collector")
+                                && v.state.warning().is_some() =>
+                        {
+                            String::new()
+                        }
                         Err(e) => format!("Collector: {e}"),
                     };
                     cx.notify();
@@ -387,7 +411,8 @@ mod desktop {
                                 ]
                                 .into_iter()
                                 .filter(|(_, a)| {
-                                    matches!(a, Action::Start) == self.state.0.is_none()
+                                    !self.busy
+                                        && matches!(a, Action::Start) == self.state.0.is_none()
                                 })
                                 .map(|(label, a)| {
                                     button(label, format!("{label} collector"), false)
@@ -405,23 +430,52 @@ mod desktop {
                             MUTED
                         }))
                         .mb_3()
-                        .child(self.state.status()),
+                        .child(if self.busy {
+                            "Updating Collector…".into()
+                        } else {
+                            self.state.status()
+                        }),
                 )
-                .when(!self.message.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .text_sm()
-                            .mb_2()
-                            .text_color(rgb(match self.message.as_str() {
-                                "Collector running"
-                                | "Collector already running"
-                                | "Collector stopped" => ACCENT,
-                                "Working…" => MUTED,
-                                _ => 0xffcd8b,
-                            }))
-                            .child(self.message.clone()),
-                    )
-                })
+                .when(
+                    self.page.title == "Settings"
+                        || self.state.warning().is_some()
+                        || self.message.starts_with("Collector: "),
+                    |b| {
+                        let path = crate::control::collector_path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|e| e.to_string());
+                        b.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .mb_2()
+                                .child(format!("Launch target: {path}")),
+                        )
+                    },
+                )
+                .when(
+                    !self.busy
+                        && !self.message.is_empty()
+                        && self
+                            .state
+                            .warning()
+                            .is_none_or(|w| !self.message.contains(&w)),
+                    |b| {
+                        b.child(
+                            div()
+                                .text_sm()
+                                .mb_2()
+                                .text_color(rgb(match self.message.as_str() {
+                                    "Collector running"
+                                    | "Collector already running"
+                                    | "Collector stopped" => ACCENT,
+                                    "Working…" => MUTED,
+                                    _ => 0xffcd8b,
+                                }))
+                                .child(self.message.clone()),
+                        )
+                    },
+                )
                 .when(matches!(self.page.title, "Overview" | "Settings"), |b| {
                     b.child(self.options(cx))
                 })

@@ -45,6 +45,7 @@ fn wait_ready(child: &mut Child) -> u64 {
             assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
             assert!(info.capabilities.iter().any(|c| c == "gpu_model"));
             assert!(info.capabilities.iter().any(|c| c == "steamvr"));
+            assert!(info.capabilities.iter().any(|c| c == "steamvr_present"));
             // SteamVR の有無に関わらず、状態は必ず報告される。欠損を 0 の値として出さない。
             match steamvr {
                 Source::Ready(rows) => assert!(rows.iter().any(|r| {
@@ -61,6 +62,22 @@ fn wait_ready(child: &mut Child) -> u64 {
         }
         assert!(Instant::now() < end, "no snapshot: {result:?}");
         sleep(Duration::from_millis(80));
+    }
+}
+
+#[test]
+fn preflight_checks_the_version_and_required_features_without_binding() {
+    for (version, feature, expected) in [
+        (env!("CARGO_PKG_VERSION"), "steamvr_present", true),
+        (env!("CARGO_PKG_VERSION"), "not_supported", false),
+        ("unexpected-version", "steamvr_present", false),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_vrmetrics-cli"))
+            .args(["--check-compatibility", version, feature])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), expected);
+        assert!(output.stdout.is_empty());
     }
 }
 

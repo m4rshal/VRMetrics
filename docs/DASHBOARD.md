@@ -2,7 +2,7 @@
 
 ## 操作
 
-`cargo build --workspace` で GUI と Collector を同じフォルダーに作成する。GUI を単独起動して **Start collector** を押すか、起動済みの Collector に接続する。**Stop collector** は協調終了、**Restart collector** は終了を確認してから同じフォルダーの CLI を起動する。[制御パイプの仕様](COLLECTOR_HOST.md) を参照。
+`cargo build --workspace` で GUI と Collector を同じフォルダーに作成する。GUI を単独起動して **Start collector** を押すか、起動済みの Collector に接続する。**Stop collector** は協調終了、**Restart collector** は終了を確認してから同じフォルダーの CLI を起動する。更新時は Settings の Launch target で起動先を確認し、GUI と CLI を同時に更新する。[制御パイプの仕様と新旧版の試験手順](COLLECTOR_HOST.md) を参照。
 
 **Hide to tray** でウィンドウを隠す。通知領域の VRMetrics アイコンを左クリックすると復元する。右クリックメニューから表示、格納、GUI 終了を選べる。× と Exit dashboard は Collector を停止しない。アイコン登録に失敗した場合は格納ボタンを表示しない。
 
@@ -26,7 +26,7 @@ GUI が約1秒ごとに Snapshot を読み、単調時計による直近300秒�
 `cargo build --workspace` 後に PowerShell で `./scripts/phase4-smoke.ps1` を実行。Debug 専用のテスト ID でパイプと設定を分離する。通常起動の設定は変更しない。
 
 - 実機で C: → 1、D: と G: → 0、E: → 2、J: → 3、H: → 4、I: → 5 を確認。別名のパーティション、C: との共有、切断と再接続、None、300点の上限と時間切れは合成データで試験。
-- 追加テストは `$env:VRMETRICS_TEST_ID=[string]$PID` を指定した専用端末で `cargo test -p vrmetrics-desktop -- --ignored --nocapture` を実行。選択の保存・読み戻し・解除と、隔離したレジストリでのログオンコマンド登録・解除を確認。端末を閉じるとテスト ID は引き継がれない。
+- 追加テストは `$env:VRMETRICS_TEST_ID=[string]$PID` を指定した専用端末で `cargo test -p vrmetrics-desktop -- --ignored --skip upgrade_from_previous_collector --nocapture` を実行。選択の保存・読み戻し・解除と、隔離したレジストリでのログオンコマンド登録・解除を確認。端末を閉じるとテスト ID は引き継がれない。
 - GUI の起動引数 `--login` で Collector が起動。グラフの線の描画呼び出しは表示中15→100回、格納中の17秒間は100回のまま。CPU の履歴は格納中23→40点。自ウィンドウでトレイ左クリック通知を再現して復元後、描画は120回に増加した。
 - System への切り替え、再起動・停止・起動、GUI ループ終了後の Snapshot の sequence 増加を確認。試験用 Collector はその後停止。終了コード0。
 
