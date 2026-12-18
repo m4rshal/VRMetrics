@@ -30,6 +30,13 @@ fn get(s: &MetricSample, k: &str) -> Option<f64> {
 }
 pub fn format_value(key: &str, n: Option<f64>) -> String {
     let Some(n) = n else { return NA.into() };
+    match key {
+        "temperature_c" => return format!("{n:.0} °C"),
+        "power_w" => return format!("{n:.1} W"),
+        k if k.ends_with("_mhz") => return format!("{n:.0} MHz"),
+        k if k.ends_with("_kb_sec") => return format!("{n:.0} KB/s"),
+        _ => {}
+    }
     if key.ends_with("_pct") {
         return format!("{n:.1}%");
     }
@@ -86,6 +93,98 @@ impl DisplayState {
             Some(Source::Ready(rows)) => rows,
             _ => &[],
         }
+    }
+    pub fn gpu_choices(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.rows("gpu").iter().filter_map(|s| {
+            let id = s.tags.get("gpu")?;
+            let label = s.tags.get("pci").unwrap_or(id);
+            Some((id.as_str(), label.as_str()))
+        })
+    }
+    fn gpu(&self, id: Option<&str>) -> Option<&MetricSample> {
+        let rows = self.rows("gpu");
+        if let Some(id) = id {
+            return rows
+                .iter()
+                .find(|s| s.tags.get("gpu").is_some_and(|v| v == id));
+        }
+        rows.iter()
+            .find(|s| s.tags.get("gpu").is_some_and(|v| v.starts_with("10de-")))
+            .or_else(|| rows.first())
+    }
+    pub fn gpu_id(&self, id: Option<&str>) -> Option<&str> {
+        self.gpu(id)?.tags.get("gpu").map(String::as_str)
+    }
+    pub fn gpu_trends(&self, id: Option<&str>) -> [Option<f64>; 6] {
+        let gpu = self.gpu(id);
+        [
+            "utilization_pct",
+            "memory_controller_pct",
+            "dedicated_used_bytes",
+            "shared_used_bytes",
+            "graphics_mhz",
+            "memory_mhz",
+        ]
+        .map(|k| gpu.and_then(|s| get(s, k)))
+    }
+    pub fn gpu_sections(&self, id: Option<&str>, detail: bool) -> Vec<Section> {
+        let gpu = self.gpu(id);
+        let name = match gpu.and_then(|s| s.fields.get("name")) {
+            Some(Field::Text(name)) => name.as_str(),
+            _ => NA,
+        };
+        let mut main = Section::new(format!("GPU  /  {name}"));
+        let mut memory = Section::new("GPU memory");
+        let mut sensors = Section::new("Clocks & cooling");
+        let mut pci = Section::new("Adapter & PCIe");
+        for (label, key) in [
+            ("Utilization", "utilization_pct"),
+            ("Temperature", "temperature_c"),
+            ("Board power", "power_w"),
+        ] {
+            main.add(label, show(gpu, key));
+        }
+        for (label, key) in [
+            ("Dedicated used", "dedicated_used_bytes"),
+            ("Dedicated total", "dedicated_total_bytes"),
+            ("Shared used", "shared_used_bytes"),
+        ] {
+            memory.add(label, show(gpu, key));
+        }
+        if !detail {
+            return vec![main, memory];
+        }
+        main.add("Busiest engine", show(gpu, "engine_peak_pct"));
+        main.add(
+            "Utilization source",
+            if gpu.and_then(|s| get(s, "nvml_gpu_pct")).is_some() {
+                "NVML"
+            } else if gpu.and_then(|s| get(s, "engine_peak_pct")).is_some() {
+                "PDH"
+            } else {
+                NA
+            },
+        );
+        memory.add("NVML used", show(gpu, "nvml_used_bytes"));
+        memory.add("NVML total", show(gpu, "nvml_total_bytes"));
+        memory.add("NVML reserved", show(gpu, "nvml_reserved_bytes"));
+        for (label, key) in [
+            ("GPU clock", "graphics_mhz"),
+            ("Memory clock", "memory_mhz"),
+            ("Memory controller", "memory_controller_pct"),
+            ("Fan", "fan_pct"),
+        ] {
+            sensors.add(label, show(gpu, key));
+        }
+        for (label, key) in [("LUID", "luid"), ("PCI", "pci")] {
+            pci.add(
+                label,
+                gpu.and_then(|s| s.tags.get(key)).map_or(NA, String::as_str),
+            );
+        }
+        pci.add("PCIe RX", show(gpu, "pcie_rx_kb_sec"));
+        pci.add("PCIe TX", show(gpu, "pcie_tx_kb_sec"));
+        vec![main, memory, sensors, pci]
     }
     fn busiest(&self) -> Option<&MetricSample> {
         self.rows("network")
@@ -253,6 +352,29 @@ impl DisplayState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gpu_selection_is_stable_and_missing_never_switches_to_another_card() {
+        let gpu = |id: &str, n: i64| MetricSample {
+            timestamp_ns: 1,
+            measurement: "gpu".into(),
+            tags: [("gpu".into(), id.into())].into(),
+            fields: [("utilization_pct".into(), Field::Integer(n))].into(),
+        };
+        let mut view = DisplayState(Some(Snapshot::default()));
+        let source = |rows| Snapshot {
+            sources: [("gpu".into(), Source::Ready(rows))].into(),
+            ..Default::default()
+        };
+        view.0 = Some(source(vec![gpu("1002-a", 12), gpu("10de-b", 0)]));
+        assert_eq!(view.gpu_id(None), Some("10de-b"));
+        assert_eq!(view.gpu_trends(None)[0], Some(0.));
+        assert_eq!(view.gpu_trends(Some("1002-a"))[0], Some(12.));
+        assert_eq!(view.gpu_sections(None, true)[0].rows[1].1, NA);
+        view.0 = Some(source(vec![gpu("10de-b", 20)]));
+        assert_eq!(view.gpu_trends(Some("1002-a")), [None; 6]);
+        view.0 = Some(source(vec![gpu("10de-b", 20), gpu("1002-a", 8)]));
+        assert_eq!(view.gpu_trends(Some("1002-a"))[0], Some(8.));
+    }
     #[test]
     fn overview_resolves_physical_io_once_and_recovers() {
         let mut snapshot = Snapshot::default();

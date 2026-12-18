@@ -83,6 +83,14 @@ pub fn select(c: Option<char>) -> io::Result<()> {
         c.map(|c| wide(&c.to_string())).as_deref(),
     )
 }
+pub fn gpu() -> io::Result<Option<String>> {
+    Ok(read(PREFS, "Gpu")?
+        .and_then(|v| String::from_utf16(v.strip_suffix(&[0])?).ok())
+        .filter(|id| !id.is_empty()))
+}
+pub fn select_gpu(id: Option<&str>) -> io::Result<()> {
+    write(PREFS, "Gpu", id.map(wide).as_deref())
+}
 fn command() -> io::Result<Vec<u16>> {
     let path = std::env::current_exe()?;
     let v: Vec<_> = [34]
@@ -128,6 +136,10 @@ fn round_trip() {
     assert_eq!(secondary().unwrap(), Some('D'));
     select(None).unwrap();
     assert_eq!(secondary().unwrap(), None);
+    select_gpu(Some("10de-2783-0000:06:00.0")).unwrap();
+    assert_eq!(gpu().unwrap().as_deref(), Some("10de-2783-0000:06:00.0"));
+    select_gpu(None).unwrap();
+    assert_eq!(gpu().unwrap(), None);
     set_login(true).unwrap();
     assert_eq!(read(RUN, "VRMetrics").unwrap(), Some(command().unwrap()));
     set_login(false).unwrap();
