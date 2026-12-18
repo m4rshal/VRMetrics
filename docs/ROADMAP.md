@@ -18,8 +18,12 @@
 - [x] Phase 4.2 C: 固定・Secondary 選択、設定保持、物理 I/O 重複防止
 - [x] Phase 4.3 トレイ格納・復元、非表示時の描画抑制、Collector 起動・停止・再起動
 - [x] Phase 4.4 ログオン自動起動の切り替え、隔離試験・負荷測定
-- [ ] Phase 4 最終実機 QA（画面目視、機器抜き差し、実ログオン）
-- [ ] Phase 5 GPU collector
+- [x] Phase 4 最終実機 QA 全項目 PASS（ユーザー報告、PR #6、65aefd9）
+- [x] Phase 5.1 [GPUCollector](GPU_COLLECTOR.md)（DXGI / PDH、LUID・PCI 照合、NVIDIA P0 正式対応、NVML フォールバック）
+- [x] Phase 5.2 Overview / GPU 詳細・300秒グラフ・GPU 選択の保存
+- [x] Phase 5.3 RTX 4070 SUPER と nvidia-smi の比較、追加負荷なし・CUDA / NVENC 負荷・NVML 無効時の測定
+- [ ] Phase 5 最終実機 QA（タスクマネージャーとの画面比較、アイドル時、複数 GPU）
+- [ ] 後続 P1 — AMD の正式対応。Intel Arc / iGPU は対象外。DXGI / PDH の共通指標のみ表示し、Intel 専用 API・SDK・依存は追加しない
 - [ ] Phase 6 SteamVR frame timing
 - [ ] Phase 7 process / session
 - [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）

@@ -5,7 +5,15 @@ Windows 11向けのSteamVR汎用パフォーマンス・テレメトリ収集ツ
 旧C#版: https://github.com/m4rshal/VRCMetrics
 
 ## 開発状況
-Pre-Alpha。Windows で CPU・メモリ・物理ディスク・NIC を既定1秒周期で収集し、ユーザー別 Named Pipe で公開する。[起動と停止、IPC 仕様](docs/COLLECTOR_HOST.md)
+Pre-Alpha。Windows で CPU・メモリ・物理ディスク・物理 NIC・GPU を既定1秒周期で収集し、ユーザー別 Named Pipe で公開する。[起動と停止、IPC 仕様](docs/COLLECTOR_HOST.md)
+
+## GPU サポート
+
+- **NVIDIA（P0、正式対応）** — DXGI / PDH に加え、ドライバー付属の NVML を利用する。NVML が使えない場合も Windows の共通指標を収集する。
+- **AMD（P1）** — 共通指標を利用し、将来の正式対応を予定。ベンダー固有の収集は未実装。
+- **Intel Arc / iGPU（正式サポート対象外）** — DXGI / PDH で取得できる値は表示する。Intel 専用 API・SDK・依存関係は導入しない。
+
+GPU 画面の Auto は NVIDIA を優先する。複数 GPU がある場合は PCI アドレスなどで選択でき、Overview にも反映される。取得できない項目は Unavailable。旧 Collector から更新する場合は GUI と Collector の両方を更新する。[取得仕様と RTX 4070 SUPER での測定](docs/GPU_COLLECTOR.md)
 
 ## ダッシュボード
 
