@@ -35,28 +35,48 @@ impl History {
         }
     }
     pub fn charts(&self, secondary: Option<char>) -> impl IntoElement {
-        let last = self.0.back().map(|(_, v)| *v).unwrap_or_default();
-        let mut group = div().flex().gap_2().mb_3();
-        for (offset, title, a, b) in [
-            (0, "Utilization", "CPU", "RAM".into()),
+        self.draw([
+            ("Utilization", "CPU", "RAM".into(), "usage_pct"),
             (
-                2,
                 "Disk activity",
                 "C:",
                 secondary.map(|c| format!("{c}:")).unwrap_or_default(),
+                "active_pct",
             ),
-            (4, "Busiest NIC", "RX", "TX".into()),
-        ] {
-            let key = if offset == 4 {
-                "rx_bytes_sec"
-            } else {
-                "usage_pct"
-            };
+            ("Busiest NIC", "RX", "TX".into(), "rx_bytes_sec"),
+        ])
+    }
+    pub fn gpu_charts(&self) -> impl IntoElement {
+        self.draw([
+            (
+                "Utilization",
+                "GPU",
+                "Memory controller".into(),
+                "utilization_pct",
+            ),
+            (
+                "Memory",
+                "Dedicated",
+                "Shared".into(),
+                "dedicated_used_bytes",
+            ),
+            ("Clocks", "GPU", "Memory".into(), "graphics_mhz"),
+        ])
+    }
+    fn draw(
+        &self,
+        specs: [(&'static str, &'static str, String, &'static str); 3],
+    ) -> impl IntoElement {
+        let last = self.0.back().map(|(_, v)| *v).unwrap_or_default();
+        let mut group = div().flex().gap_2().mb_3();
+        for (index, (title, a, b, key)) in specs.into_iter().enumerate() {
+            let offset = index * 2;
+            let auto = !key.ends_with("_pct");
             let lines = if b.is_empty() { 1 } else { 2 };
-            let ceiling = if offset == 4 {
+            let ceiling = if auto {
                 self.0
                     .iter()
-                    .flat_map(|(_, v)| v[4..].iter().flatten().copied())
+                    .flat_map(|(_, v)| v[offset..offset + 2].iter().flatten().copied())
                     .fold(1., f64::max)
             } else {
                 100.
@@ -77,18 +97,13 @@ impl History {
                 .bg(rgb(0x151e2d))
                 .p_3()
                 .text_sm()
-                .child(
-                    div().flex().justify_between().child(title).child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(0xa1b1c7))
-                            .child(if offset == 4 {
-                                format_value(key, Some(ceiling))
-                            } else {
-                                "100%".to_string()
-                            }),
-                    ),
-                );
+                .child(div().flex().justify_between().child(title).child(
+                    div().text_xs().text_color(rgb(0xa1b1c7)).child(if auto {
+                        format_value(key, Some(ceiling))
+                    } else {
+                        "100%".to_string()
+                    }),
+                ));
             for (i, label) in [a, &b].into_iter().enumerate() {
                 card = card.child(
                     div()

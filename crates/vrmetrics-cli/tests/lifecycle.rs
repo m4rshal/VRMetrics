@@ -40,6 +40,9 @@ fn wait_ready(child: &mut Child) -> u64 {
             && let Some(Source::Ready(rows)) = snapshot.sources.get("memory")
             && rows.iter().any(|r| r.fields.contains_key("ram_used_bytes"))
         {
+            let info = snapshot.collector.as_ref().expect("Collector metadata");
+            assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+            assert!(info.capabilities.iter().any(|c| c == "gpu_model"));
             return snapshot.sequence;
         }
         assert!(Instant::now() < end, "no snapshot: {result:?}");
@@ -54,6 +57,7 @@ fn normal_exit_crash_and_restart() {
     let duplicate = command("1").output().unwrap();
     assert!(!duplicate.status.success());
     assert!(duplicate.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&duplicate.stderr).contains("Collector pipe"));
     sleep(Duration::from_millis(1100));
     assert!(wait_ready(&mut host.0) > first);
     host.0.kill().unwrap();

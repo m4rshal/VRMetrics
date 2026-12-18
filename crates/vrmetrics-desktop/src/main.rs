@@ -39,7 +39,7 @@ mod desktop {
         },
         Page {
             title: "GPU",
-            rows: &["Utilization", "Dedicated memory", "Temperature", "Power"],
+            rows: &[],
         },
         Page {
             title: "SteamVR",
@@ -78,6 +78,9 @@ mod desktop {
         login: bool,
         tray: Option<Tray>,
         history: History,
+        gpu_history: History,
+        gpu_choice: Option<String>,
+        last_gpu: Option<String>,
         message: String,
         busy: bool,
         #[cfg(debug_assertions)]
@@ -93,13 +96,17 @@ mod desktop {
                 login: false,
                 tray: Tray::attach(window),
                 history: History::default(),
+                gpu_history: History::default(),
+                gpu_choice: None,
+                last_gpu: None,
                 message: String::new(),
                 busy: false,
                 #[cfg(debug_assertions)]
                 renders: 0,
             };
-            match (settings::secondary(), settings::login()) {
-                (Ok(d), Ok(l)) => {
+            match (settings::secondary(), settings::login(), settings::gpu()) {
+                (Ok(d), Ok(l), Ok(g)) => {
+                    view.gpu_choice = g;
                     view.secondary = d;
                     view.login = l;
                 }
@@ -134,19 +141,22 @@ mod desktop {
                         .await;
                     if this
                         .update(cx, |view, cx| {
-                            if view.state.0.is_some() != next.0.is_some() {
-                                eprintln!(
-                                    "Collector {}",
-                                    if next.0.is_some() {
-                                        "connected"
-                                    } else {
-                                        "disconnected"
-                                    }
-                                );
+                            if view.state.0.is_some() != next.0.is_some()
+                                || view.state.warning() != next.warning()
+                            {
+                                eprintln!("{}", next.status());
                             }
                             let now = Instant::now();
                             view.history
                                 .record(now, next.trends(&view.drives, view.secondary));
+                            if let Some(id) = next.gpu_id(view.gpu_choice.as_deref())
+                                && view.last_gpu.as_deref() != Some(id)
+                            {
+                                view.gpu_history = History::default();
+                                view.last_gpu = Some(id.into());
+                            }
+                            view.gpu_history
+                                .record(now, next.gpu_trends(view.gpu_choice.as_deref()));
                             view.state = next;
                             if view.tray.as_ref().is_none_or(Tray::visible) {
                                 cx.notify();
@@ -164,6 +174,43 @@ mod desktop {
             .detach();
             view
         }
+        fn gpu_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut choices = vec![(None, "Auto".to_owned())];
+            for (id, label) in self.state.gpu_choices() {
+                choices.push((Some(id.to_string()), label));
+            }
+            if let Some(id) = &self.gpu_choice
+                && !choices.iter().any(|(c, _)| c.as_ref() == Some(id))
+            {
+                choices.push((Some(id.clone()), format!("{id}  ·  Unavailable")));
+            }
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .items_center()
+                .mb_3()
+                .text_sm()
+                .child(div().text_color(rgb(MUTED)).mr_2().child("Adapter"))
+                .children(choices.into_iter().enumerate().map(|(i, (id, label))| {
+                    button(("gpu", i), label, self.gpu_choice == id).on_click(cx.listener(
+                        move |v, _, _, cx| {
+                            match settings::select_gpu(id.as_deref()) {
+                                Ok(()) => {
+                                    if v.gpu_choice != id {
+                                        v.gpu_history = History::default();
+                                        v.last_gpu = None;
+                                    }
+                                    v.gpu_choice = id.clone();
+                                    v.message.clear();
+                                }
+                                Err(e) => v.message = format!("Cannot save GPU: {e}"),
+                            }
+                            cx.notify();
+                        },
+                    ))
+                }))
+        }
         fn manage(&mut self, action: Action, cx: &mut Context<Self>) {
             if self.busy {
                 return;
@@ -178,9 +225,10 @@ mod desktop {
                     .await;
                 let _ = this.update(cx, |v, cx| {
                     v.busy = false;
-                    v.message = result
-                        .map(String::from)
-                        .unwrap_or_else(|e| format!("Collector: {e}"));
+                    v.message = match result {
+                        Ok(msg) => msg.into(),
+                        Err(e) => format!("Collector: {e}"),
+                    };
                     cx.notify();
                 });
             })
@@ -291,11 +339,12 @@ mod desktop {
                         },
                     )))
                 });
-            let sections = match self.page.title {
+            let mut sections = match self.page.title {
                 "Overview" | "System" => {
                     self.state
                         .sections(self.page.title == "System", &self.drives, self.secondary)
                 }
+                "GPU" => self.state.gpu_sections(self.gpu_choice.as_deref(), true),
                 "Settings" => vec![],
                 _ => vec![crate::metrics::Section {
                     title: "Unavailable".into(),
@@ -307,6 +356,12 @@ mod desktop {
                         .collect(),
                 }],
             };
+            if self.page.title == "Overview" {
+                sections.splice(
+                    2..2,
+                    self.state.gpu_sections(self.gpu_choice.as_deref(), false),
+                );
+            }
             let body = div()
                 .id(gpui_kit::SharedString::from(format!(
                     "content-{}",
@@ -344,7 +399,11 @@ mod desktop {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(if self.state.warning().is_some() {
+                            0xffcd8b
+                        } else {
+                            MUTED
+                        }))
                         .mb_3()
                         .child(self.state.status()),
                 )
@@ -411,6 +470,10 @@ mod desktop {
                             .charts(self.secondary.filter(|c| !self.drives.shared(*c))),
                     )
                 })
+                .when(self.page.title == "GPU", |b| {
+                    b.child(self.gpu_options(cx))
+                        .child(self.gpu_history.gpu_charts())
+                })
                 .children(sections.chunks(2).map(|pair| {
                     div()
                         .flex()
@@ -465,7 +528,8 @@ mod desktop {
         assert_eq!(PAGES.len(), 7);
         for (i, page) in PAGES.iter().enumerate() {
             assert!(
-                !page.rows.is_empty() || matches!(page.title, "Overview" | "System" | "Settings")
+                !page.rows.is_empty()
+                    || matches!(page.title, "Overview" | "System" | "Settings" | "GPU")
             );
             assert!(PAGES[..i].iter().all(|other| other.title != page.title));
         }

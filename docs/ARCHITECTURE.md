@@ -14,6 +14,12 @@ VRChat Integrationは独立・既定無効。SteamVRのattach/detachとアプリ
 
 1秒周期を基本とし、SteamVRは重複frame indexを除去して1秒窓で集約する。欠損・非有限値は保存しない。収集不能はCollector単位で隔離。キュー上限とドロップ数を定義し、停止は協調的に行う。
 
+## GPU（Phase 5）
+
+GPU は独立した1秒周期のワーカー。DXGI でハードウェアアダプターを列挙し、LUID で PDH のインスタンスに対応付ける。Collector で PCI ID と API 名からモデルを解決し、識別キーと表示用フィールドを分離する。GPU ごとに1行を既存の Snapshot Store に送る。GUI は既存の Named Pipe を読み、選択と履歴だけを管理する。デバイス照合と欠損処理は [GPUCollector](GPU_COLLECTOR.md) を参照。
+
+NVIDIA（P0、正式対応）の固有処理を `gpu/nvml.rs` に分離する。NVML は NVIDIA の PCI アドレスがある場合のみ動的に読み込む。DLL やドライバーがなくても Collector の起動条件にしない。AMD（P1）は将来の正式対応を予定し、現時点は共通処理のみ。Intel Arc / iGPU は正式サポート対象外で、共通指標は排除しない。Intel 専用 API・SDK・依存は導入しない。
+
 ## HTTP Metrics Exporter（Phase 8、未実装）
 
 外部ツールからの HTTP Pull に一本化する。GUI 用の Named Pipe は維持する。stdout にはメトリクスを出力せず、ログは stderr に送る。Collector は InfluxDB に直接接続しない。

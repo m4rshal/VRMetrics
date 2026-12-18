@@ -34,6 +34,11 @@ pub(super) fn start(cx: &mut Context<Dashboard>) {
                         v.message
                     );
                     match step {
+                        0 if v.state.gpu_id(None).is_some() => {
+                            eprintln!("GPU charts active");
+                            v.page=PAGES[2];
+                            cx.notify();
+                        }
                         1 => tray.hide(),
                         3 => tray.test_restore(),
                         4 => {

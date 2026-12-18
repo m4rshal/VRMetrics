@@ -4,6 +4,8 @@ use vrmetrics_core::MetricSample;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct Snapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collector: Option<CollectorInfo>,
     pub sequence: u64,
     pub dropped: u64,
     pub sources: BTreeMap<String, Source>,
@@ -14,6 +16,13 @@ pub enum Source {
     Failed,
     Panicked,
     Stale,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CollectorInfo {
+    pub version: String,
+    pub capabilities: Vec<String>,
 }
 
 #[cfg(windows)]

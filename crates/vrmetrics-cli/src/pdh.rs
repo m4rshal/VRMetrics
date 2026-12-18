@@ -17,7 +17,7 @@ const DISK: &[(&str, &str)] = &[
     ("active_pct", r"\PhysicalDisk(*)\% Idle Time"),
 ];
 type Specs = &'static [(&'static str, &'static str)];
-struct Query {
+pub(crate) struct Query {
     handle: PDH_HQUERY,
     counters: BTreeMap<&'static str, PDH_HCOUNTER>,
 }
@@ -30,7 +30,7 @@ impl Drop for Query {
     }
 }
 impl Query {
-    fn new() -> Result<Self, Error> {
+    pub(crate) fn new() -> Result<Self, Error> {
         let mut handle = Default::default();
         // SAFETY: ローカルのリアルタイムソースと有効な出力領域。
         if unsafe { PdhOpenQueryW(PCWSTR::null(), 0, &mut handle) } != 0 {
@@ -41,7 +41,7 @@ impl Query {
             counters: BTreeMap::new(),
         })
     }
-    fn sample(&mut self, specs: Specs) -> Result<(), Error> {
+    pub(crate) fn sample(&mut self, specs: Specs) -> Result<(), Error> {
         for &(key, path) in specs {
             if self.counters.contains_key(key) {
                 continue;
@@ -60,8 +60,10 @@ impl Query {
         }
         Ok(())
     }
-    fn read(&self, key: &str) -> Vec<(String, f64)> {
-        let h = self.counters[key];
+    pub(crate) fn read(&self, key: &str) -> Vec<(String, f64)> {
+        let Some(&h) = self.counters.get(key) else {
+            return vec![];
+        };
         let (mut bytes, mut count) = (0, 0);
         // SAFETY: 必要バイト数を取得し、構造体境界に整列した領域を確保する。
         // 列挙中に台数が変われば当該メトリクスだけ次回まで欠損にする。

@@ -418,6 +418,9 @@ mod tests {
     }
     #[test]
     fn bounded_versioned_messages() {
+        // 旧 Collector は同じ版番号で collector を含まない。欠損として復号できること。
+        let legacy = b"VRMS\x01{\"sequence\":2,\"dropped\":0,\"sources\":{}}";
+        assert!(decode(legacy).unwrap().collector.is_none());
         let frame = encode(&Snapshot::default()).unwrap();
         assert_eq!(decode(&frame).unwrap(), Snapshot::default());
         assert!(decode(b"VRMS\x02{}").is_err());

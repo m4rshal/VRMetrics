@@ -79,6 +79,12 @@ impl Host {
             rx,
             store: Store::default(),
         };
+        host.store.current.collector = Some(vrmetrics_ipc::CollectorInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            capabilities: ["cpu", "memory", "disk", "network", "gpu", "gpu_model"]
+                .map(String::from)
+                .into(),
+        });
         for create in collectors {
             let stop = host.stop.clone();
             let dropped = host.dropped.clone();

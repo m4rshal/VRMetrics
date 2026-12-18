@@ -1,4 +1,5 @@
 #![cfg(windows)]
+mod gpu;
 mod memory;
 mod network;
 mod pdh;
@@ -14,6 +15,7 @@ pub fn system_collectors() -> Vec<Factory> {
         Box::new(|| Box::new(memory::Memory)),
         Box::new(|| Box::new(pdh::Counters::disk())),
         Box::new(|| Box::new(network::Network::default())),
+        Box::new(|| Box::new(gpu::Gpu::default())),
     ]
 }
 fn row(measurement: &str) -> Result<MetricSample, Error> {
