@@ -6560,9 +6560,12 @@ name = "vrmetrics-cli"
 version = "0.1.0"
 dependencies = [
  "openvr_sys",
+ "serde",
+ "serde_json",
  "vrmetrics-core",
  "vrmetrics-ipc",
  "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

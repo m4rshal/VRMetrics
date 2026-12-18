@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     System::{Pipes::*, Threading::*},
 };
 
-const MAX: usize = 64 * 1024;
+const MAX: usize = 256 * 1024;
 const HEADER: &[u8; 5] = b"VRMS\x01";
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "invalid snapshot frame")
@@ -85,7 +85,7 @@ unsafe fn sid_string(sid: PSID) -> io::Result<String> {
         String::from_utf16(std::slice::from_raw_parts(p, n)).map_err(|_| invalid())
     }
 }
-fn test_id() -> Option<u32> {
+pub fn test_id() -> Option<u32> {
     // Debug の実機試験だけを既存の Release プロセスから分離する。
     if !cfg!(debug_assertions) {
         return None;
@@ -203,12 +203,18 @@ impl Server {
     }
 }
 /// 読み取り専用の Snapshot パイプとは別の同一 SID 用制御口。
+#[derive(Debug, PartialEq)]
+pub enum Control {
+    Stop,
+    ClearHistory,
+}
+
 pub struct StopListener(Server);
 impl StopListener {
     pub fn bind() -> io::Result<Self> {
         Server::bind_role("stop").map(Self)
     }
-    pub fn requested(&mut self) -> bool {
+    pub fn requested(&mut self) -> Option<Control> {
         let h = self.0.handle.as_raw_handle();
         // SAFETY: 所有中の非ブロッキングパイプに対し固定長の同期読み取りだけを行う。
         unsafe {
@@ -216,10 +222,10 @@ impl StopListener {
                 if ConnectNamedPipe(h, null_mut()) == 0 {
                     match GetLastError() {
                         ERROR_PIPE_CONNECTED => (),
-                        ERROR_PIPE_LISTENING => return false,
+                        ERROR_PIPE_LISTENING => return None,
                         _ => {
                             DisconnectNamedPipe(h);
-                            return false;
+                            return None;
                         }
                     }
                 }
@@ -235,24 +241,31 @@ impl StopListener {
                     .sent
                     .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
             {
-                return false;
+                return None;
             }
             DisconnectNamedPipe(h);
             self.0.sent = None;
-            ok != 0 && n == 4 && data == *b"STOP"
+            match (ok != 0 && n == 4, &data) {
+                (true, b"STOP") => Some(Control::Stop),
+                (true, b"CLRH") => Some(Control::ClearHistory),
+                _ => None,
+            }
         }
     }
 }
 
 /// 接続先のプロセスだけを待機する。強制終了は行わない。
 pub fn stop_collector() -> io::Result<()> {
-    stop_at(test_id())
+    send_control(test_id(), Control::Stop)
 }
 #[cfg(debug_assertions)]
 pub fn stop_test_collector(id: u32) -> io::Result<()> {
-    stop_at(Some(id))
+    send_control(Some(id), Control::Stop)
 }
-fn stop_at(id: Option<u32>) -> io::Result<()> {
+pub fn clear_history() -> io::Result<()> {
+    send_control(test_id(), Control::ClearHistory)
+}
+fn send_control(id: Option<u32>, command: Control) -> io::Result<()> {
     let sid = current_sid()?;
     let start = Instant::now();
     let snapshot = loop {
@@ -287,6 +300,15 @@ fn stop_at(id: Option<u32>) -> io::Result<()> {
         let pid = server_pid(&pipe)?;
         if pid != target {
             return Err(io::Error::other("Collector and stop pipe owners differ"));
+        }
+        if command == Control::ClearHistory {
+            let mut n = 0;
+            check(WriteFile(raw, b"CLRH".as_ptr(), 4, &mut n, null_mut()))?;
+            return if n == 4 {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::WriteZero.into())
+            };
         }
         eprintln!("Stopping Collector PID {pid}");
         let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);

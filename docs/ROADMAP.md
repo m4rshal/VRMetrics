@@ -34,7 +34,24 @@
   - [x] 300秒の FPS・再投影・Dropped グラフ、CPU・GPU の重ね合わせ、Frame Budget 基準線
   - [x] 第一段階の VRChat 実機確認、第二段階の SteamVR 接続中の Release 負荷測定
   - [ ] モーションスムージングの有効状態、Render Application（本クレートでは取得経路未確定、Unavailable）
-- [ ] Phase 7 process / session
+  - [x] Phase 6 最終実機 QA 10/10 ALL PASS（ユーザー報告、PR #8、ee690d7 で main 統合）
+- [ ] Phase 7 [process / session](SESSION_COLLECTOR.md)
+  - [x] SteamVR 描画アプリの検出、PID と開始時刻による識別、PID 再利用対応
+  - [x] プロセス別 CPU・Working Set・Private・GPU 専用・共有メモリ
+  - [x] セッションの開始・終了・ID・平均 FPS・CPU / GPU 統計・P95 / P99（分布の統合）・最大 RAM / VRAM・累計 Reprojection / Dropped
+  - [x] 履歴のアトミック保存、50 件上限、確認付きの履歴削除、破損時の退避、異常終了からの復元
+  - [x] Sessions 画面、Overview への反映、Capabilities 更新
+  - [x] 単体テスト、統合テスト（起動・未起動）、fmt / clippy / test、release ビルド
+  - [x] 標準 Release（target/release）の GUI・Collector 更新、Capabilities・版・互換性警告なしを確認（Agent 実測。コード修正を含む標準 Release の再ビルド後に確認）
+  - [x] プロセス別 CPU・Working Set・Private・GPU 専用・共有メモリ（Agent 実測。SteamVR のフォーカスは VRChat.exe）
+  - [x] IPC スナップショット読み取り 30 秒 × 2 回で 60/60 成功、Offline 切り替えは未発生（Agent 実測）
+  - [x] 標準 Release Collector の負荷（Agent 実測、SteamVR 稼働・HMD 未接続・GUI 起動中）: 4.5% of 1 core、全コア比 0.28%、Working Set 約 49MB
+  - [x] P95 / P99 の範囲外（100ms 超）の分位点を欠損にする処理（単体テスト）
+  - [ ] SteamVR アプリ起動によるセッション開始・終了・切り替え（HMD 接続が必要、未検証）
+  - [ ] セッション統計の妥当性（実セッションの FPS・P95 / P99 の実測比較、未検証）
+  - [ ] 履歴の保存・削除・Collector 再起動後の保持・破損退避・Interrupted 復元（単体テストのみ。実ファイルでは未検証）
+  - [ ] GUI の Sessions 画面の目視確認と履歴削除の確認操作（未検証）
+  - [ ] Windows CI（PR #9 の最新 head で確認）
 - [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）
   - [ ] 既定無効、`127.0.0.1:9800`、アドレス・ポート変更、LAN 公開の明示設定
   - [ ] Snapshot Store を使う `GET /metrics` と `GET /health`。連続要求時も再収集しないことを検証

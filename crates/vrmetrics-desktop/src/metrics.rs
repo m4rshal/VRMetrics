@@ -93,6 +93,77 @@ fn text(row: Option<&MetricSample>, key: &str) -> String {
         .unwrap_or(NA)
         .to_owned()
 }
+fn date(row: Option<&MetricSample>, k: &str) -> String {
+    use windows_sys::Win32::{
+        Foundation::{FILETIME, SYSTEMTIME},
+        System::Time::FileTimeToSystemTime,
+    };
+    let Some(ms) = row.and_then(|r| get(r, k)) else {
+        return NA.into();
+    };
+    let Some(t) = (ms as u64)
+        .checked_add(11644473600000)
+        .and_then(|n| n.checked_mul(10000))
+    else {
+        return NA.into();
+    };
+    let ft = FILETIME {
+        dwLowDateTime: t as u32,
+        dwHighDateTime: (t >> 32) as u32,
+    };
+    let mut d = SYSTEMTIME::default();
+    // SAFETY: 有効な FILETIME と SYSTEMTIME の出力領域を渡す。UTC 表示。
+    if unsafe { FileTimeToSystemTime(&ft, &mut d) } == 0 {
+        return NA.into();
+    }
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        d.wYear, d.wMonth, d.wDay, d.wHour, d.wMinute, d.wSecond
+    )
+}
+fn duration(r: &MetricSample) -> String {
+    let Some(n) = get(r, "elapsed_sec") else {
+        return NA.into();
+    };
+    let n = n as u64;
+    format!("{:02}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
+}
+fn session_card(r: &MetricSample, detail: bool) -> Section {
+    let history = r.measurement == "session_history";
+    let mut card = Section::new(if history {
+        "Session details"
+    } else {
+        "Active session"
+    });
+    card.add("Application", text(Some(r), "app"));
+    card.add("Elapsed", duration(r));
+    card.add("Average FPS", show(Some(r), "average_fps"));
+    if detail {
+        card.add("Session ID", text(Some(r), "id"));
+        card.add("Start · UTC", date(Some(r), "start_ms"));
+        if history {
+            card.add("End · UTC", date(Some(r), "end_ms"));
+            card.add("Ended by", text(Some(r), "reason"));
+        }
+        for (label, key) in [("CPU interval", "cpu_interval"), ("GPU frame", "gpu_frame")] {
+            for kind in ["min", "avg", "max", "p95", "p99"] {
+                card.add(
+                    format!("{label} · {kind}"),
+                    show(Some(r), &format!("{key}_{kind}_ms")),
+                );
+            }
+        }
+        for (label, key) in [
+            ("Peak working set", "peak_ram_bytes"),
+            ("Peak dedicated", "peak_vram_bytes"),
+        ] {
+            card.add(label, show(Some(r), key));
+        }
+        card.add("Reprojected", count(Some(r), "reprojected_frames"));
+        card.add("Dropped", count(Some(r), "dropped_frames"));
+    }
+    card
+}
 fn steamvr_state(status: Option<&MetricSample>) -> &'static str {
     match status.and_then(|s| text_field(s, "state")) {
         Some("active") => "Active",
@@ -187,6 +258,66 @@ impl DisplayState {
             frame("dropped_frames"),
             field("steamvr_status", "frame_budget_ms"),
         ]
+    }
+    pub fn session_choices(&self) -> Vec<(String, String)> {
+        self.rows("process")
+            .iter()
+            .filter(|r| r.measurement == "session_history")
+            .map(|r| {
+                (
+                    text(Some(r), "id"),
+                    format!(
+                        "{} UTC   ·   {}   ·   {}",
+                        date(Some(r), "start_ms"),
+                        text(Some(r), "app"),
+                        duration(r)
+                    ),
+                )
+            })
+            .collect()
+    }
+    pub fn session_sections(&self, detail: bool, selected: Option<&str>) -> Vec<Section> {
+        let rows = self.rows("process");
+        let find = |name: &str| rows.iter().find(|r| r.measurement == name);
+        let p = find("process");
+        let active = find("active_session");
+        let mut app = Section::new("Scene process");
+        app.add("Application", text(p, "app"));
+        app.add("CPU", show(p, "cpu_pct"));
+        app.add("Working set", show(p, "working_bytes"));
+        app.add("Dedicated GPU", show(p, "dedicated_bytes"));
+        if detail {
+            app.add("Scene", text(p, "kind"));
+            app.add("PID", count(p, "pid"));
+            app.add("Created · UTC", date(p, "created_ms"));
+            app.add("Private memory", show(p, "private_bytes"));
+            app.add("Shared GPU", show(p, "shared_bytes"));
+            app.add("Local history", text(find("session_status"), "storage"));
+        }
+        let mut cards = vec![
+            active.map(|r| session_card(r, detail)).unwrap_or_else(|| {
+                let mut s = Section::new("Active session");
+                s.add(
+                    "Status",
+                    if rows.is_empty() {
+                        NA
+                    } else {
+                        "No active session"
+                    },
+                );
+                s
+            }),
+            app,
+        ];
+        if detail
+            && let Some(record) = rows
+                .iter()
+                .find(|r| r.measurement == "session_history" && text_field(r, "id") == selected)
+                .or_else(|| find("session_history"))
+        {
+            cards.push(session_card(record, true));
+        }
+        cards
     }
     /// SteamVR の状態と Frame Timing。値が無いものは Unavailable と表示し、0 で代用しない。
     pub fn steamvr_sections(&self, detail: bool) -> Vec<Section> {
@@ -632,6 +763,8 @@ mod tests {
                 "steamvr",
                 "steamvr_present",
                 "steamvr_diagnostics",
+                "process",
+                "sessions",
             ]
             .map(String::from),
         );
@@ -646,6 +779,35 @@ mod tests {
         view.0 = Some(s);
         assert!(view.status().contains("Version mismatch"));
         assert!(view.status().contains("Restart collector"));
+    }
+    #[test]
+    fn sessions_keep_missing_and_select_by_id() {
+        let make = |id: &str| MetricSample {
+            timestamp_ns: 1,
+            measurement: "session_history".into(),
+            tags: Default::default(),
+            fields: [
+                ("id".into(), Field::Text(id.into())),
+                ("elapsed_sec".into(), Field::Integer(62)),
+                ("start_ms".into(), Field::Integer(0)),
+            ]
+            .into(),
+        };
+        let mut s = Snapshot::default();
+        s.sources
+            .insert("process".into(), Source::Ready(vec![make("a"), make("b")]));
+        let v = DisplayState(Some(s));
+        assert_eq!(v.session_choices().len(), 2);
+        let sections = v.session_sections(true, Some("b"));
+        let fields = &sections.last().unwrap().rows;
+        for (k, value) in [
+            ("Session ID", "b"),
+            ("Elapsed", "00:01:02"),
+            ("Average FPS", NA),
+            ("Start · UTC", "1970-01-01 00:00:00"),
+        ] {
+            assert!(fields.contains(&(k.into(), value.into())));
+        }
     }
     #[test]
     fn steamvr_states_never_show_missing_values_as_zero() {

@@ -39,11 +39,15 @@ fn wait_ready(child: &mut Child) -> u64 {
         if let Ok(ref snapshot) = result
             && let Some(Source::Ready(rows)) = snapshot.sources.get("memory")
             && rows.iter().any(|r| r.fields.contains_key("ram_used_bytes"))
+            && let Some(Source::Ready(process)) = snapshot.sources.get("process")
+            && process.iter().any(|r| r.measurement == "session_status")
             && let Some(steamvr) = snapshot.sources.get("steamvr")
         {
             let info = snapshot.collector.as_ref().expect("Collector metadata");
             assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
-            assert!(info.capabilities.iter().any(|c| c == "gpu_model"));
+            for key in ["gpu_model", "process", "sessions"] {
+                assert!(info.capabilities.iter().any(|c| c == key));
+            }
             assert!(info.capabilities.iter().any(|c| c == "steamvr"));
             assert!(info.capabilities.iter().any(|c| c == "steamvr_present"));
             // SteamVR の有無に関わらず、状態は必ず報告される。欠損を 0 の値として出さない。

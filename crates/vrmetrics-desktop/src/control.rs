@@ -16,6 +16,8 @@ const REQUIRED: &[&str] = &[
     "steamvr",
     "steamvr_present",
     "steamvr_diagnostics",
+    "process",
+    "sessions",
 ];
 
 pub fn compatibility(s: &vrmetrics_ipc::Snapshot) -> Result<(), String> {
