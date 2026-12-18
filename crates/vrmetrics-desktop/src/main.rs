@@ -1,5 +1,15 @@
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
+mod drives;
+#[cfg(windows)]
+mod history;
+#[cfg(windows)]
 mod metrics;
+#[cfg(windows)]
+mod settings;
+#[cfg(windows)]
+mod tray;
 #[cfg(windows)]
 mod desktop {
     use gpui_kit::{
@@ -47,46 +57,98 @@ mod desktop {
         },
         Page {
             title: "Integrations",
-            rows: &["VRChat (optional)", "Telegraf (optional)"],
+            rows: &["VRChat (optional)", "HTTP Exporter (Phase 8)"],
         },
         Page {
             title: "Settings",
-            rows: &["Sampling interval", "Output destination"],
+            rows: &[],
         },
     ];
 
     use crate::metrics::DisplayState;
-    use std::time::Duration;
+    use crate::{control::Action, drives::Drives, history::History, settings, tray::Tray};
+    use std::time::{Duration, Instant};
+    #[cfg(debug_assertions)]
+    mod smoke;
     struct Dashboard {
         page: Page,
         state: DisplayState,
+        drives: Drives,
+        secondary: Option<char>,
+        login: bool,
+        tray: Option<Tray>,
+        history: History,
+        message: String,
+        busy: bool,
+        #[cfg(debug_assertions)]
+        renders: u64,
     }
     impl Dashboard {
-        fn new(cx: &mut Context<Self>) -> Self {
+        fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+            let mut view = Self {
+                page: PAGES[0],
+                state: DisplayState::default(),
+                drives: Drives::default(),
+                secondary: None,
+                login: false,
+                tray: Tray::attach(window),
+                history: History::default(),
+                message: String::new(),
+                busy: false,
+                #[cfg(debug_assertions)]
+                renders: 0,
+            };
+            match (settings::secondary(), settings::login()) {
+                (Ok(d), Ok(l)) => {
+                    view.secondary = d;
+                    view.login = l;
+                }
+                _ => view.message = "Cannot read preferences".into(),
+            }
+            #[cfg(debug_assertions)]
+            if super::smoke_enabled() {
+                smoke::start(cx);
+            }
+            if std::env::args_os().any(|a| a == "--login") {
+                view.manage(Action::Start, cx);
+            }
             cx.spawn(async move |this, cx| {
                 loop {
+                    let map = cx
+                        .background_executor()
+                        .spawn(async { Drives::scan() })
+                        .await;
+                    if this.update(cx, |v, _| v.drives = map).is_err() {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                }
+            })
+            .detach();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    let start = Instant::now();
                     let next = cx
                         .background_executor()
-                        .spawn(async {
-                            vrmetrics_ipc::read_snapshot()
-                                .map(|s| DisplayState(Some(s)))
-                                .unwrap_or_default()
-                        })
+                        .spawn(async { DisplayState(vrmetrics_ipc::read_snapshot().ok()) })
                         .await;
                     if this
                         .update(cx, |view, cx| {
-                            if view.state != next {
-                                if view.state.0.is_some() != next.0.is_some() {
-                                    eprintln!(
-                                        "Collector {}",
-                                        if next.0.is_some() {
-                                            "connected"
-                                        } else {
-                                            "disconnected"
-                                        }
-                                    );
-                                }
-                                view.state = next;
+                            if view.state.0.is_some() != next.0.is_some() {
+                                eprintln!(
+                                    "Collector {}",
+                                    if next.0.is_some() {
+                                        "connected"
+                                    } else {
+                                        "disconnected"
+                                    }
+                                );
+                            }
+                            let now = Instant::now();
+                            view.history
+                                .record(now, next.trends(&view.drives, view.secondary));
+                            view.state = next;
+                            if view.tray.as_ref().is_none_or(Tray::visible) {
                                 cx.notify();
                             }
                         })
@@ -94,20 +156,99 @@ mod desktop {
                     {
                         break;
                     }
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    cx.background_executor()
+                        .timer(Duration::from_secs(1).saturating_sub(start.elapsed()))
+                        .await;
                 }
             })
             .detach();
-            Self {
-                page: PAGES[0],
-                state: DisplayState::default(),
-            }
+            view
         }
+        fn manage(&mut self, action: Action, cx: &mut Context<Self>) {
+            if self.busy {
+                return;
+            }
+            self.busy = true;
+            self.message = "Working…".into();
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                let result = cx
+                    .background_executor()
+                    .spawn(async move { action.run() })
+                    .await;
+                let _ = this.update(cx, |v, cx| {
+                    v.busy = false;
+                    v.message = result
+                        .map(String::from)
+                        .unwrap_or_else(|e| format!("Collector: {e}"));
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        fn options(&self, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut choices = vec![None];
+            choices.extend(self.drives.choices().map(Some));
+            if !choices.contains(&self.secondary) {
+                choices.push(self.secondary);
+            }
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .items_center()
+                .mb_3()
+                .text_sm()
+                .child(div().text_color(rgb(MUTED)).mr_2().child("Secondary disk"))
+                .children(choices.into_iter().enumerate().map(|(i, c)| {
+                    let chosen = self.secondary == c;
+                    button(
+                        ("drive", i),
+                        c.map(|d| format!("{d}:"))
+                            .unwrap_or_else(|| "None".to_string()),
+                        chosen,
+                    )
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        match settings::select(c) {
+                            Ok(()) => {
+                                if c != v.secondary {
+                                    v.history.reset_disk();
+                                }
+                                v.secondary = c;
+                                v.message.clear();
+                            }
+                            Err(e) => v.message = format!("Cannot save drive: {e}"),
+                        }
+                        cx.notify();
+                    }))
+                }))
+        }
+    }
+    fn button(
+        id: impl Into<gpui_kit::ElementId>,
+        label: impl Into<String>,
+        selected: bool,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        div()
+            .id(id)
+            .rounded_md()
+            .px_3()
+            .py_1()
+            .text_sm()
+            .cursor_pointer()
+            .bg(rgb(if selected { SELECTED } else { 0x202d42 }))
+            .text_color(rgb(if selected { ACCENT } else { 0xd8e3f2 }))
+            .hover(|s| s.bg(rgb(0x304259)))
+            .child(label.into())
     }
     impl Render for Dashboard {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            #[cfg(debug_assertions)]
+            {
+                self.renders += 1;
+            }
             let nav = div()
-                .w(px(190.))
+                .w(px(160.))
                 .h_full()
                 .flex_none()
                 .bg(rgb(PANEL))
@@ -139,10 +280,23 @@ mod desktop {
                             cx.notify();
                         }))
                         .child(page.title)
-                }));
+                }))
+                .child(div().flex_1())
+                .when(self.tray.as_ref().is_some_and(Tray::ready), |nav| {
+                    nav.child(button("hide", "Hide to tray", false).on_click(cx.listener(
+                        |v, _, _, _| {
+                            if let Some(t) = &v.tray {
+                                t.hide();
+                            }
+                        },
+                    )))
+                });
             let sections = match self.page.title {
-                "Overview" => self.state.sections(false),
-                "System" => self.state.sections(true),
+                "Overview" | "System" => {
+                    self.state
+                        .sections(self.page.title == "System", &self.drives, self.secondary)
+                }
+                "Settings" => vec![],
                 _ => vec![crate::metrics::Section {
                     title: "Unavailable".into(),
                     rows: self
@@ -161,37 +315,139 @@ mod desktop {
                 .overflow_y_scroll()
                 .flex_1()
                 .h_full()
-                .p_6()
-                .child(div().text_2xl().mb_2().child(self.page.title))
+                .p_4()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .mb_1()
+                        .child(div().text_2xl().child(self.page.title))
+                        .child(
+                            div().flex().gap_2().items_center().children(
+                                [
+                                    ("Start", Action::Start),
+                                    ("Stop", Action::Stop),
+                                    ("Restart", Action::Restart),
+                                ]
+                                .into_iter()
+                                .filter(|(_, a)| {
+                                    matches!(a, Action::Start) == self.state.0.is_none()
+                                })
+                                .map(|(label, a)| {
+                                    button(label, format!("{label} collector"), false)
+                                        .on_click(cx.listener(move |v, _, _, cx| v.manage(a, cx)))
+                                }),
+                            ),
+                        ),
+                )
                 .child(
                     div()
                         .text_sm()
                         .text_color(rgb(MUTED))
-                        .mb_6()
+                        .mb_3()
                         .child(self.state.status()),
                 )
-                .children(sections.into_iter().map(|section| {
+                .when(!self.message.is_empty(), |b| {
+                    b.child(
+                        div()
+                            .text_sm()
+                            .mb_2()
+                            .text_color(rgb(0xffcd8b))
+                            .child(self.message.clone()),
+                    )
+                })
+                .when(matches!(self.page.title, "Overview" | "Settings"), |b| {
+                    b.child(self.options(cx))
+                })
+                .when(self.page.title == "Settings", |b| {
+                    b.child(
+                        div()
+                            .bg(rgb(PANEL))
+                            .rounded_md()
+                            .p_4()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child("Start dashboard and collector at Windows sign-in")
+                                    .child(
+                                        button(
+                                            "login",
+                                            if self.login { "On" } else { "Off" },
+                                            self.login,
+                                        )
+                                        .on_click(
+                                            cx.listener(|v, _, _, cx| {
+                                                match settings::set_login(!v.login) {
+                                                    Ok(()) => {
+                                                        v.login = !v.login;
+                                                        v.message.clear();
+                                                    }
+                                                    Err(e) => {
+                                                        v.message = format!(
+                                                            "Cannot save login preference: {e}"
+                                                        )
+                                                    }
+                                                }
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .mt_3()
+                                    .text_sm()
+                                    .text_color(rgb(MUTED))
+                                    .child("Closing this window leaves the collector running."),
+                            ),
+                    )
+                })
+                .when(matches!(self.page.title, "Overview" | "System"), |b| {
+                    b.child(
+                        self.history
+                            .charts(self.secondary.filter(|c| !self.drives.shared(*c))),
+                    )
+                })
+                .children(sections.chunks(2).map(|pair| {
                     div()
-                        .rounded_md()
-                        .bg(rgb(PANEL))
-                        .mb_3()
-                        .p_4()
-                        .child(
+                        .flex()
+                        .gap_2()
+                        .mb_2()
+                        .children(pair.iter().map(|section| {
+                            let cores = section.title == "Logical processors";
                             div()
-                                .text_sm()
-                                .text_color(rgb(ACCENT))
-                                .mb_2()
-                                .child(section.title),
-                        )
-                        .children(section.rows.into_iter().map(|(label, value)| {
-                            div()
-                                .py_1()
-                                .flex()
-                                .gap_2()
-                                .items_center()
-                                .justify_between()
-                                .child(label)
-                                .child(div().text_sm().text_color(rgb(MUTED)).child(value))
+                                .flex_1()
+                                .min_w_0()
+                                .rounded_md()
+                                .bg(rgb(PANEL))
+                                .p_3()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(ACCENT))
+                                        .mb_2()
+                                        .child(section.title.clone()),
+                                )
+                                .child(div().flex().flex_wrap().children(section.rows.iter().map(
+                                    |(label, value)| {
+                                        div()
+                                            .when(cores, |r| r.w_1_2().pr_3())
+                                            .when(!cores, |r| r.w_full())
+                                            .py_1()
+                                            .text_sm()
+                                            .flex()
+                                            .gap_1()
+                                            .items_center()
+                                            .justify_between()
+                                            .child(
+                                                div().text_color(rgb(MUTED)).child(label.clone()),
+                                            )
+                                            .child(value.clone())
+                                    },
+                                )))
                         }))
                 }));
             div()
@@ -208,7 +464,9 @@ mod desktop {
         assert_eq!(PAGES[0].title, "Overview");
         assert_eq!(PAGES.len(), 7);
         for (i, page) in PAGES.iter().enumerate() {
-            assert!(!page.rows.is_empty() || matches!(page.title, "Overview" | "System"));
+            assert!(
+                !page.rows.is_empty() || matches!(page.title, "Overview" | "System" | "Settings")
+            );
             assert!(PAGES[..i].iter().all(|other| other.title != page.title));
         }
     }
@@ -217,15 +475,18 @@ mod desktop {
             .with_quit_mode(QuitMode::LastWindowClosed)
             .run(|cx: &mut App| {
                 gpui_kit::init(cx);
-                let bounds = Bounds::centered(None, size(px(900.0), px(560.0)), cx);
+                let bounds = Bounds::centered(None, size(px(1040.0), px(720.0)), cx);
                 gpui_kit::open_window(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        window_min_size: Some(size(px(650.), px(490.))),
+                        window_min_size: Some(size(px(840.), px(520.))),
                         ..Default::default()
                     },
                     cx,
-                    |_, cx| cx.new(Dashboard::new),
+                    |window, cx| {
+                        window.set_window_title("VRMetrics");
+                        cx.new(|cx| Dashboard::new(window, cx))
+                    },
                 )
                 .detach_and_log_err(cx);
                 cx.activate(true);
@@ -233,10 +494,28 @@ mod desktop {
     }
 }
 
+#[cfg(all(windows, debug_assertions))]
+fn smoke_enabled() -> bool {
+    std::env::var("VRMETRICS_TEST_ID")
+        .ok()
+        .and_then(|s| s.parse::<u32>().ok())
+        .is_some()
+        && std::env::args_os().any(|a| a == "--phase4-smoke")
+}
 #[cfg(windows)]
 fn main() -> std::io::Result<()> {
     let _guard = vrmetrics_ipc::desktop_guard()?;
     desktop::run();
+    #[cfg(debug_assertions)]
+    if smoke_enabled() {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let first = vrmetrics_ipc::read_snapshot()?;
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let second = vrmetrics_ipc::read_snapshot()?;
+        vrmetrics_ipc::stop_collector()?;
+        assert!(second.sequence > first.sequence);
+        eprintln!("Collector survived dashboard exit");
+    }
     Ok(())
 }
 

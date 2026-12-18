@@ -1,6 +1,8 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 4 — Overview / System を2列化し、300秒グラフ、物理ディスクに対応する C: と任意ドライブの表示、トレイ格納、Collector 管理、設定保存、任意のログオン起動を追加。
+- Phase 3 最終実機 QA は全項目 PASS（ユーザー報告）。PR #5 を main に統合（ee90831）。
 - Phase 8 の外部連携設計を HTTP Metrics Exporter に変更。stdout への指標出力計画を廃止し、Prometheus Text Format の HTTP Pull に一本化。HTTP 機能は未実装。
 - ネットワーク収集を実在する物理 NIC に限定。仮想 NIC と取り外し済みの機器を除外。
 - メモリ系統だけを送る旧 Collector との接続時に GUI でバージョン確認を案内。タスクマネージャーとの画面比較を記録。

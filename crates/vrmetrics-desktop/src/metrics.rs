@@ -1,3 +1,4 @@
+use crate::drives::Drives;
 use vrmetrics_core::{Field, MetricSample};
 use vrmetrics_ipc::{Snapshot, Source};
 
@@ -27,7 +28,7 @@ fn get(s: &MetricSample, k: &str) -> Option<f64> {
     };
     (n.is_finite() && n >= 0.).then_some(n)
 }
-fn format_value(key: &str, n: Option<f64>) -> String {
+pub fn format_value(key: &str, n: Option<f64>) -> String {
     let Some(n) = n else { return NA.into() };
     if key.ends_with("_pct") {
         return format!("{n:.1}%");
@@ -58,14 +59,6 @@ fn format_value(key: &str, n: Option<f64>) -> String {
 fn show(row: Option<&MetricSample>, key: &str) -> String {
     format_value(key, row.and_then(|s| get(s, key)))
 }
-fn sum(rows: &[MetricSample], key: &str) -> String {
-    let total = if rows.is_empty() {
-        None
-    } else {
-        rows.iter().map(|r| get(r, key)).sum::<Option<f64>>()
-    };
-    format_value(key, total)
-}
 fn core_order(s: &MetricSample) -> (u32, u32) {
     let id = &s.tags["core"];
     id.split_once(',')
@@ -94,7 +87,36 @@ impl DisplayState {
             _ => &[],
         }
     }
-    pub fn sections(&self, detail: bool) -> Vec<Section> {
+    fn busiest(&self) -> Option<&MetricSample> {
+        self.rows("network")
+            .iter()
+            .filter_map(|s| Some((s, get(s, "rx_bytes_sec")? + get(s, "tx_bytes_sec")?)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(s, _)| s)
+    }
+    pub fn trends(&self, drives: &Drives, secondary: Option<char>) -> [Option<f64>; 6] {
+        let cpu = self
+            .rows("cpu")
+            .iter()
+            .find(|s| !s.tags.contains_key("core"));
+        let disk = |c| {
+            drives
+                .row(c, self.rows("disk"))
+                .and_then(|s| get(s, "active_pct"))
+        };
+        let nic = self.busiest();
+        [
+            cpu.and_then(|s| get(s, "cpu_usage_pct")),
+            self.rows("memory")
+                .first()
+                .and_then(|s| get(s, "ram_usage_pct")),
+            disk('C'),
+            secondary.filter(|c| !drives.shared(*c)).and_then(disk),
+            nic.and_then(|s| get(s, "rx_bytes_sec")),
+            nic.and_then(|s| get(s, "tx_bytes_sec")),
+        ]
+    }
+    pub fn sections(&self, detail: bool, drives: &Drives, secondary: Option<char>) -> Vec<Section> {
         let cpu = self.rows("cpu");
         let memory = self.rows("memory").first();
         let disks = self.rows("disk");
@@ -111,13 +133,7 @@ impl DisplayState {
         summary.add("RAM usage", show(memory, "ram_usage_pct"));
         summary.add("Commit", show(memory, "commit_used_bytes"));
         if !detail {
-            summary.add("Disk read", sum(disks, "read_bytes_sec"));
-            summary.add("Disk write", sum(disks, "write_bytes_sec"));
-            let busiest = network
-                .iter()
-                .filter_map(|s| Some((s, get(s, "rx_bytes_sec")? + get(s, "tx_bytes_sec")?)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(s, _)| s);
+            let busiest = self.busiest();
             let mut nic = Section::new("Busiest interface");
             nic.add(
                 "Interface",
@@ -127,7 +143,23 @@ impl DisplayState {
             );
             nic.add("Receive", show(busiest, "rx_bytes_sec"));
             nic.add("Send", show(busiest, "tx_bytes_sec"));
-            return vec![summary, nic];
+            let mut sections = vec![summary, nic];
+            for (role, c) in [("Primary", Some('C')), ("Secondary", secondary)] {
+                let Some(c) = c else { continue };
+                let mut block = Section::new(format!("{role}   /   {c}:"));
+                let disk = drives.row(c, disks);
+                if disk.is_none() {
+                    block.add("Disk", NA);
+                } else if c != 'C' && drives.shared(c) {
+                    block.add("Shared with C:", "I/O shown once");
+                } else {
+                    block.add("Active time", show(disk, "active_pct"));
+                    block.add("Read", show(disk, "read_bytes_sec"));
+                    block.add("Write", show(disk, "write_bytes_sec"));
+                }
+                sections.push(block);
+            }
+            return sections;
         }
         for (label, key) in [
             ("RAM total", "ram_total_bytes"),
@@ -160,7 +192,21 @@ impl DisplayState {
         for disk in disks {
             let mut block = Section::new(format!(
                 "Disk  /  {}",
-                disk.tags.get("disk").map_or(NA, String::as_str)
+                crate::drives::disk_id(disk)
+                    .map(|n| {
+                        let letters = drives
+                            .0
+                            .iter()
+                            .filter(|(_, v)| **v == Some(n))
+                            .map(|(c, _)| format!("{c}:"))
+                            .collect::<Vec<_>>();
+                        if letters.is_empty() {
+                            disk.tags["disk"].clone()
+                        } else {
+                            format!("{n}   {}", letters.join("  "))
+                        }
+                    })
+                    .unwrap_or_else(|| NA.into())
             ));
             block.add("Active time", show(Some(disk), "active_pct"));
             for (dir, label) in [("read", "Read"), ("write", "Write")] {
@@ -186,8 +232,8 @@ impl DisplayState {
         }
         for nic in network {
             let alias = nic.tags.get("alias").map_or(NA, String::as_str);
-            let id = nic.tags.get("interface").map_or(NA, String::as_str);
-            let mut block = Section::new(format!("{alias}  /  {id}"));
+
+            let mut block = Section::new(format!("Network  /  {alias}"));
             for (dir, label) in [("rx", "Receive"), ("tx", "Send")] {
                 block.add(
                     label,
@@ -208,6 +254,48 @@ impl DisplayState {
 mod tests {
     use super::*;
     #[test]
+    fn overview_resolves_physical_io_once_and_recovers() {
+        let mut snapshot = Snapshot::default();
+        let disk = |name: &str, value: i64| MetricSample {
+            measurement: "disk".into(),
+            timestamp_ns: 1,
+            tags: [("disk".into(), name.into())].into(),
+            fields: [
+                ("active_pct".into(), Field::Integer(value)),
+                ("read_bytes_sec".into(), Field::Integer(1024)),
+            ]
+            .into(),
+        };
+        snapshot.sources.insert(
+            "disk".into(),
+            Source::Ready(vec![disk("0 D:", 20), disk("1 C:", 40)]),
+        );
+        let view = DisplayState(Some(snapshot));
+        let mut drives = Drives([('C', Some(1)), ('F', Some(1)), ('G', Some(0))].into());
+        let none = view.sections(false, &drives, None);
+        assert_eq!(none.len(), 3);
+        assert_eq!(none[2].rows[0].1, "40.0%");
+        let shared = view.sections(false, &drives, Some('F'));
+        assert_eq!(shared[3].rows.len(), 1);
+        assert_eq!(shared[3].rows[0].0, "Shared with C:");
+        assert_eq!(view.trends(&drives, Some('F'))[3], None);
+        drives.0.remove(&'G');
+        assert_eq!(view.sections(false, &drives, Some('G'))[3].rows[0].1, NA);
+        drives.0.insert('G', Some(0));
+        assert_eq!(
+            view.sections(false, &drives, Some('G'))[3].rows[0].1,
+            "20.0%"
+        );
+        assert_eq!(view.trends(&drives, Some('G'))[3], Some(20.));
+        assert_eq!(
+            view.sections(true, &drives, None)
+                .iter()
+                .filter(|s| s.title.starts_with("Disk  /"))
+                .count(),
+            2
+        );
+    }
+    #[test]
     fn observed_zero_is_not_missing() {
         let mut s = Snapshot::default();
         s.sources.insert(
@@ -220,15 +308,24 @@ mod tests {
             }]),
         );
         let mut state = DisplayState(Some(s));
-        assert_eq!(state.sections(false)[0].rows[1].1, "0.00 GiB");
+        assert_eq!(
+            state.sections(false, &Drives::default(), None)[0].rows[1].1,
+            "0.00 GiB"
+        );
         state
             .0
             .as_mut()
             .unwrap()
             .sources
             .insert("memory".into(), Source::Stale);
-        assert_eq!(state.sections(true)[0].rows[1].1, NA);
-        assert_eq!(DisplayState::default().sections(false)[0].rows[1].1, NA);
+        assert_eq!(
+            state.sections(true, &Drives::default(), None)[0].rows[1].1,
+            NA
+        );
+        assert_eq!(
+            DisplayState::default().sections(false, &Drives::default(), None)[0].rows[1].1,
+            NA
+        );
     }
     #[test]
     fn memory_only_notice_skips_startup_and_clears_on_reconnect() {
@@ -254,6 +351,9 @@ mod tests {
     fn display_units() {
         assert_eq!(format_value("rx_bytes_sec", Some(1048576.)), "1.0 MiB/s");
         assert_eq!(format_value("ram_usage_pct", Some(12.345)), "12.3%");
-        assert_eq!(sum(&[], "read_bytes_sec"), NA);
+        assert_eq!(
+            DisplayState::default().trends(&Drives::default(), None),
+            [None; 6]
+        );
     }
 }

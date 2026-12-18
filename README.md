@@ -7,6 +7,12 @@ Windows 11向けのSteamVR汎用パフォーマンス・テレメトリ収集ツ
 ## 開発状況
 Pre-Alpha。Windows で CPU・メモリ・物理ディスク・NIC を既定1秒周期で収集し、ユーザー別 Named Pipe で公開する。[起動と停止、IPC 仕様](docs/COLLECTOR_HOST.md)
 
+## ダッシュボード
+
+`cargo build --workspace` 後に `target\debug\vrmetrics-desktop.exe` を開き、未接続なら **Start collector** を押す。GUI は同じフォルダーの `vrmetrics-cli.exe` を起動する。**Hide to tray** で格納し、通知領域のアイコンをクリックして復元する。× は GUI だけを終了する。
+
+Overview の Primary は C: 固定。Secondary は None（初期値）または任意のローカルドライブを選べる。Settings で Windows ログオン時の自動起動を切り替えられる（既定は無効）。[グラフ、設定、動作確認](docs/DASHBOARD.md)
+
 ## 開発
 ```powershell
 cargo fmt --all -- --check

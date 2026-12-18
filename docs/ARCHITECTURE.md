@@ -6,6 +6,8 @@ Collector 内の各ワーカーが上限付きキューに計測結果を送り�
 
 GPUI と Collector は別プロセス。[Collector Host と IPC](COLLECTOR_HOST.md) を参照。トレイ常駐時は描画不要。CLI/desktopの二重収集を防止し、GUI終了・異常終了でも収集継続。IPCは同一ユーザーACL、バージョン付きメッセージ、最大サイズ制限を設ける。外部DBは任意。
 
+[ダッシュボード](DASHBOARD.md) は表示用の300秒履歴、ドライブ対応表、通知領域、ユーザー設定を所有する。GUI からの明示的な停止要求は Snapshot とは別の制御用 Named Pipe で送る。GUI の寿命には連動させない。
+
 ## Collector
 System (Win32/PDH), GPU (DXGI/PDH + vendor extensions), Process (PID), SteamVR (OpenVR compositor), Hardware (任意センサー提供元)。
 VRChat Integrationは独立・既定無効。SteamVRのattach/detachとアプリセッションを別管理する。
