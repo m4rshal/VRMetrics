@@ -86,10 +86,14 @@ pub fn select(c: Option<char>) -> io::Result<()> {
 pub fn gpu() -> io::Result<Option<String>> {
     Ok(read(PREFS, "Gpu")?
         .and_then(|v| String::from_utf16(v.strip_suffix(&[0])?).ok())
-        .filter(|id| !id.is_empty()))
+        .filter(|id| !id.is_empty() && !id.contains("-luid-")))
 }
 pub fn select_gpu(id: Option<&str>) -> io::Result<()> {
-    write(PREFS, "Gpu", id.map(wide).as_deref())
+    write(
+        PREFS,
+        "Gpu",
+        id.filter(|id| !id.contains("-luid-")).map(wide).as_deref(),
+    )
 }
 fn command() -> io::Result<Vec<u16>> {
     let path = std::env::current_exe()?;
@@ -138,6 +142,8 @@ fn round_trip() {
     assert_eq!(secondary().unwrap(), None);
     select_gpu(Some("10de-2783-0000:06:00.0")).unwrap();
     assert_eq!(gpu().unwrap().as_deref(), Some("10de-2783-0000:06:00.0"));
+    select_gpu(Some("10de-2783-luid-0000000000000001")).unwrap();
+    assert_eq!(gpu().unwrap(), None);
     select_gpu(None).unwrap();
     assert_eq!(gpu().unwrap(), None);
     set_login(true).unwrap();

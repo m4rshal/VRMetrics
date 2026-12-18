@@ -7,7 +7,25 @@ NVIDIA を P0 の正式対応対象とし、AMD は P1 の将来対応とする�
 1. DXGI のハードウェアアダプターを列挙し、名前・LUID・PCI ベンダー ID・デバイス ID・専用メモリ容量を取得する。ファクトリーが古くなったら再列挙する。
 2. LUID の上位・下位各32ビットを PDH のインスタンス名と照合する。プロセス別の GPU Engine 使用率を物理ノード・エンジン番号ごとに合計し、最も高い値を100%上限で `engine_peak_pct` とする。初回の差分は使わない。
 3. D3DKMT で LUID から PCI バス・デバイス・関数番号を得る。ドメイン 0000 を想定し、同じ PCI アドレスが複数ある場合は対応付けない。NVIDIA だけ PCI アドレスで NVML ハンドルを取得し、ベンダー ID とデバイス ID も照合する。API ごとの列挙順は使用しない。
-4. GPU 選択用のキーはベンダー ID、デバイス ID と PCI アドレス。PCI 不明時は LUID を使い、再起動をまたぐ安定性は保証しない。複数 GPU を一つの DXGI アダプターにまとめる構成は個別 GPU としての識別を保証しない。
+4. GPU 選択用のキーはベンダー ID、デバイス ID と PCI アドレス。PCI 不明時は LUID をセッション内でのみ使い、設定への保存・復元を行わない。同型でもスロットごとに区別し、モデル名をキーにしない。カードの差し替えや移動を追跡する機能はない。複数 GPU を一つの DXGI アダプターにまとめる構成は個別 GPU としての識別を保証しない。
+
+## GPU Model Resolver（Phase 5.1）
+
+DXGI の値を小文字16進4桁のタグ `vendor_id`、`device_id`、`subsystem_vendor_id`、`subsystem_device_id` で渡す。SubSysId の下位16ビットがメーカー、上位が製品。全体がゼロなら後者2項目は省く。
+
+Snapshot の gpu 行と Named Pipe で次の文字列を共有する。将来の Exporter もこの行から読み取れる。
+
+- `name_source` は4項目一致（`pci_subsystem`）、先頭2項目一致（`pci_device`）、`nvml`、`dxgi`、`unknown` の順で決める。名称がなくても計測を継続する。
+- `model` は解決した名称（不明時は Unknown）、`display_name` は画面用の短縮名。選択肢には位置情報も付ける。
+- `name` は従来の DXGI 名、`nvml_name` は取得できた NVML 名。`raw_name` は NVML 優先、次に DXGI の加工前の値。両方空なら省く。
+
+### 対応表と再配布
+
+[PCI ID Project の pci.ids](https://github.com/pciutils/pciids/blob/623ee2b88f3009fa970de859611a504b021effaf/pci.ids)（2026.12.18）の選択ライセンスから BSD-3-Clause を採用。再配布時は[著作権表示・条件・免責条項](../crates/vrmetrics-cli/PCI-IDS-LICENSE.txt)をソースに保持し、バイナリには同文書を添付する。許可なく権利者や貢献者の名前を推奨・宣伝に使わない。
+
+更新時のみ上記ファイルを手元に用意し、`python scripts/gpu-models.py target/pci.ids` で SHA-256 を照合して生成する。版変更時は出典・条件・抽出差分を再確認する。NVIDIA と AMD の一部を抽出し、複数候補を含む行などを除外する。Intel 用の表は持たない。生成済みの models.in を Rust に組み込み、ビルド・実行時に表をダウンロードしない。
+
+実機では nvidia-smi の 10de:2783、1043:896e と IPC の4項目が一致した。NVML 有効・無効ともに pci_device で RTX 4070 SUPER と解決した。AMD と同型複数枚は単体テストのみ。
 
 ## 表示と収集
 

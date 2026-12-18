@@ -8,7 +8,7 @@
 | system | cpu_usage_pct, ram_used_bytes, ram_total_bytes, ram_available_bytes, ram_usage_pct, commit_used_bytes, commit_limit_bytes, pagefile_used_bytes, pagefile_total_bytes, pagefile_usage_pct |
 | disk | read_bytes_sec, write_bytes_sec, read_iops, write_iops, read_latency_ms, write_latency_ms, active_pct |
 | network | rx_bytes_sec, tx_bytes_sec, rx_packets_sec, tx_packets_sec |
-| [gpu](GPU_COLLECTOR.md) | utilization_pct, engine_peak_pct, dedicated_used_bytes, dedicated_total_bytes, shared_used_bytes, temperature_c, power_w, graphics_mhz, memory_mhz, memory_controller_pct, pcie_rx_kb_sec, pcie_tx_kb_sec, fan_pct, nvml_gpu_pct, nvml_used_bytes, nvml_total_bytes, nvml_reserved_bytes |
+| [gpu](GPU_COLLECTOR.md) | name, nvml_name, raw_name, model, display_name, name_source, utilization_pct, engine_peak_pct, dedicated_used_bytes, dedicated_total_bytes, shared_used_bytes, temperature_c, power_w, graphics_mhz, memory_mhz, memory_controller_pct, pcie_rx_kb_sec, pcie_tx_kb_sec, fan_pct, nvml_gpu_pct, nvml_used_bytes, nvml_total_bytes, nvml_reserved_bytes |
 | process | cpu_usage_pct, working_set_bytes, dedicated_vram_bytes |
 | steamvr | fps_mean, gpu_frametime_p95_ms, dropped_frames, reprojected_frames |
 | session | active, mode |

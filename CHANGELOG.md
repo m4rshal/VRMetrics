@@ -1,6 +1,7 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 5.1 — PCI ID による GPU 名の解決、元の名称と出典の表示を追加。PCI アドレス不明時の選択はセッション内に限定。
 - Phase 5 — DXGI / PDH と NVIDIA NVML による GPU 収集、GPU 選択の保存、Overview と GPU 詳細、300秒グラフを追加。AMD は将来の正式対応を予定。Intel Arc / iGPU は共通指標のみで正式サポート対象外。
 - Phase 4 最終実機 QA は全項目 PASS（ユーザー報告）。PR #6 を main に統合（65aefd9）。
 - Phase 4 — Overview / System を2列化し、300秒グラフ、物理ディスクに対応する C: と任意ドライブの表示、トレイ格納、Collector 管理、設定保存、任意のログオン起動を追加。

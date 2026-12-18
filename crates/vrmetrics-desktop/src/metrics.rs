@@ -63,6 +63,18 @@ pub fn format_value(key: &str, n: Option<f64>) -> String {
     }
     format!("{value:.1} {unit}")
 }
+fn text_field<'a>(s: &'a MetricSample, key: &str) -> Option<&'a str> {
+    match s.fields.get(key) {
+        Some(Field::Text(v)) if !v.trim().is_empty() => Some(v),
+        _ => None,
+    }
+}
+fn gpu_name(s: &MetricSample) -> &str {
+    text_field(s, "display_name")
+        .or_else(|| text_field(s, "name"))
+        .unwrap_or(NA)
+}
+
 fn show(row: Option<&MetricSample>, key: &str) -> String {
     format_value(key, row.and_then(|s| get(s, key)))
 }
@@ -94,11 +106,15 @@ impl DisplayState {
             _ => &[],
         }
     }
-    pub fn gpu_choices(&self) -> impl Iterator<Item = (&str, &str)> {
+    pub fn gpu_choices(&self) -> impl Iterator<Item = (&str, String)> {
         self.rows("gpu").iter().filter_map(|s| {
             let id = s.tags.get("gpu")?;
-            let label = s.tags.get("pci").unwrap_or(id);
-            Some((id.as_str(), label.as_str()))
+            let slot = s
+                .tags
+                .get("pci")
+                .cloned()
+                .unwrap_or_else(|| format!("{id} (session only)"));
+            Some((id.as_str(), format!("{} / {slot}", gpu_name(s))))
         })
     }
     fn gpu(&self, id: Option<&str>) -> Option<&MetricSample> {
@@ -129,10 +145,7 @@ impl DisplayState {
     }
     pub fn gpu_sections(&self, id: Option<&str>, detail: bool) -> Vec<Section> {
         let gpu = self.gpu(id);
-        let name = match gpu.and_then(|s| s.fields.get("name")) {
-            Some(Field::Text(name)) => name.as_str(),
-            _ => NA,
-        };
+        let name = gpu.map_or(NA, gpu_name);
         let mut main = Section::new(format!("GPU  /  {name}"));
         let mut memory = Section::new("GPU memory");
         let mut sensors = Section::new("Clocks & cooling");
@@ -176,7 +189,23 @@ impl DisplayState {
         ] {
             sensors.add(label, show(gpu, key));
         }
-        for (label, key) in [("LUID", "luid"), ("PCI", "pci")] {
+        for (label, key) in [
+            ("Model", "model"),
+            ("Name source", "name_source"),
+            ("Raw name", "raw_name"),
+            ("DXGI name", "name"),
+            ("NVML name", "nvml_name"),
+        ] {
+            pci.add(label, gpu.and_then(|s| text_field(s, key)).unwrap_or(NA));
+        }
+        for (label, key) in [
+            ("LUID", "luid"),
+            ("PCI", "pci"),
+            ("Vendor ID", "vendor_id"),
+            ("Device ID", "device_id"),
+            ("Subsystem vendor", "subsystem_vendor_id"),
+            ("Subsystem device", "subsystem_device_id"),
+        ] {
             pci.add(
                 label,
                 gpu.and_then(|s| s.tags.get(key)).map_or(NA, String::as_str),

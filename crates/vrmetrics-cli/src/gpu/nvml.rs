@@ -59,7 +59,9 @@ struct Api {
     shutdown: Init,
     sensors: Sensors,
 }
+type Name = unsafe extern "C" fn(Device, *mut std::ffi::c_char, u32) -> u32;
 struct Sensors {
+    name: Option<Name>,
     lookup: Lookup,
     pci: Read<Pci>,
     util: Option<Read<Util>>,
@@ -103,6 +105,7 @@ impl Api {
                 sensors: Sensors {
                     lookup,
                     pci,
+                    name: symbol!("nvmlDeviceGetName", Name),
                     util: symbol!("nvmlDeviceGetUtilizationRates", Read<Util>),
                     memory: symbol!("nvmlDeviceGetMemoryInfo_v2", Read<Memory>),
                     power: symbol!("nvmlDeviceGetPowerUsage", Read<u32>),
@@ -132,6 +135,17 @@ impl Sensors {
                 return None;
             }
             let fields = &mut s.fields;
+            // SAFETY: dev は照合済み。書き込み可能なバッファの実長を渡す。
+            let mut buf = [0u8; 128];
+            if self
+                .name
+                .is_some_and(|f| f(dev, buf.as_mut_ptr().cast(), buf.len() as u32) == 0)
+                && let Some(end) = buf.iter().position(|&b| b == 0)
+                && let Ok(name) = std::str::from_utf8(&buf[..end])
+                && !name.trim().is_empty()
+            {
+                fields.insert("nvml_name".into(), Field::Text(name.into()));
+            }
             let mut util = Util::default();
             if self.util.is_some_and(|f| f(dev, &mut util) == 0) {
                 if util.gpu <= 100 {
@@ -242,6 +256,7 @@ mod tests {
         let sensors = Sensors {
             lookup,
             pci,
+            name: None,
             util: None,
             memory: None,
             power: Some(failed),
@@ -255,6 +270,7 @@ mod tests {
             name: "test".into(),
             device: 123,
             vendor: 0x10de,
+            subsystem: 0,
             pci: Some("0000:01:00.0".into()),
             total: 0,
         };

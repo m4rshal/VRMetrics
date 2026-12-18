@@ -1,4 +1,5 @@
 mod nvml;
+mod resolver;
 use crate::{Error, pdh::Query, row};
 use std::collections::BTreeMap;
 use vrmetrics_core::{Collector, Field, MetricSample};
@@ -21,6 +22,7 @@ struct Adapter {
     luid: u64,
     name: String,
     vendor: u32,
+    subsystem: u32,
     device: u32,
     pci: Option<String>,
     total: usize,
@@ -107,6 +109,7 @@ fn enumerate() -> Result<(IDXGIFactory1, Vec<Adapter>), Error> {
                 luid: ((id.HighPart as u32 as u64) << 32) | id.LowPart as u64,
                 name: String::from_utf16_lossy(&desc.Description[..len]),
                 vendor: desc.VendorId,
+                subsystem: desc.SubSysId,
                 device: desc.DeviceId,
                 pci: address(id),
                 total: desc.DedicatedVideoMemory,
@@ -229,6 +232,7 @@ impl Collector for Gpu {
             if adapter.vendor == NVIDIA {
                 self.nvidia.fill(adapter, &mut sample);
             }
+            adapter.resolve_model(&mut sample);
             rows.push(sample);
         }
         Ok(rows)

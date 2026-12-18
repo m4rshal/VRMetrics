@@ -19,7 +19,7 @@
 - [x] Phase 4.3 トレイ格納・復元、非表示時の描画抑制、Collector 起動・停止・再起動
 - [x] Phase 4.4 ログオン自動起動の切り替え、隔離試験・負荷測定
 - [x] Phase 4 最終実機 QA 全項目 PASS（ユーザー報告、PR #6、65aefd9）
-- [x] Phase 5.1 [GPUCollector](GPU_COLLECTOR.md)（DXGI / PDH、LUID・PCI 照合、NVIDIA P0 正式対応、NVML フォールバック）
+- [x] Phase 5.1 [GPUCollector](GPU_COLLECTOR.md)（DXGI / PDH、LUID・PCI 照合、NVIDIA P0 正式対応、NVML フォールバック、PCI ID による GPU Model Resolver）
 - [x] Phase 5.2 Overview / GPU 詳細・300秒グラフ・GPU 選択の保存
 - [x] Phase 5.3 RTX 4070 SUPER と nvidia-smi の比較、追加負荷なし・CUDA / NVENC 負荷・NVML 無効時の測定
 - [ ] Phase 5 最終実機 QA（タスクマネージャーとの画面比較、アイドル時、複数 GPU）

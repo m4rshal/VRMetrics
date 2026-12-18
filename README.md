@@ -9,6 +9,8 @@ Pre-Alpha。Windows で CPU・メモリ・物理ディスク・物理 NIC・GPU 
 
 ## GPU サポート
 
+[GPU Model Resolver](docs/GPU_COLLECTOR.md) は NVIDIA・AMD の PCI ID 対応表を組み込み、オフラインで短い表示名を決定する。未登録でも収集を継続する。[対応表の利用条件](crates/vrmetrics-cli/PCI-IDS-LICENSE.txt) は `vrmetrics-cli --third-party-notices` でも確認できる。
+
 - **NVIDIA（P0、正式対応）** — DXGI / PDH に加え、ドライバー付属の NVML を利用する。NVML が使えない場合も Windows の共通指標を収集する。
 - **AMD（P1）** — 共通指標を利用し、将来の正式対応を予定。ベンダー固有の収集は未実装。
 - **Intel Arc / iGPU（正式サポート対象外）** — DXGI / PDH で取得できる値は表示する。Intel 専用 API・SDK・依存関係は導入しない。

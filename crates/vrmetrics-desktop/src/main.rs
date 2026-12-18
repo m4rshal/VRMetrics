@@ -182,7 +182,7 @@ mod desktop {
         fn gpu_options(&self, cx: &mut Context<Self>) -> impl IntoElement {
             let mut choices = vec![(None, "Auto".to_owned())];
             for (id, label) in self.state.gpu_choices() {
-                choices.push((Some(id.to_string()), label.to_string()));
+                choices.push((Some(id.to_string()), label));
             }
             if let Some(id) = &self.gpu_choice
                 && !choices.iter().any(|(c, _)| c.as_ref() == Some(id))
