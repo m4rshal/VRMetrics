@@ -66,4 +66,12 @@ fn normal_exit_crash_and_restart() {
     let final_run = command("1").output().unwrap();
     assert!(final_run.status.success());
     assert!(final_run.stdout.is_empty());
+    #[cfg(debug_assertions)]
+    for _ in 0..2 {
+        let mut managed = OwnedChild(command("15").spawn().unwrap());
+        wait_ready(&mut managed.0);
+        vrmetrics_ipc::stop_test_collector(std::process::id()).unwrap();
+        assert!(managed.0.wait().unwrap().success());
+        assert!(read_snapshot().is_err());
+    }
 }

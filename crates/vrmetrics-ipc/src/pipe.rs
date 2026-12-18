@@ -133,14 +133,18 @@ impl Server {
             };
             let raw = CreateNamedPipeW(
                 path(&sid, role, test_id()).as_ptr(),
-                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                (if role == "stop" {
+                    PIPE_ACCESS_DUPLEX
+                } else {
+                    PIPE_ACCESS_OUTBOUND
+                }) | FILE_FLAG_FIRST_PIPE_INSTANCE,
                 PIPE_TYPE_MESSAGE
                     | PIPE_READMODE_MESSAGE
                     | PIPE_NOWAIT
                     | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 MAX as u32,
-                0,
+                if role == "stop" { 16 } else { 0 },
                 0,
                 &sa,
             );
@@ -198,6 +202,93 @@ impl Server {
         Ok(())
     }
 }
+/// 読み取り専用の Snapshot パイプとは別の同一 SID 用制御口。
+pub struct StopListener(Server);
+impl StopListener {
+    pub fn bind() -> io::Result<Self> {
+        Server::bind_role("stop").map(Self)
+    }
+    pub fn requested(&mut self) -> bool {
+        let h = self.0.handle.as_raw_handle();
+        // SAFETY: 所有中の非ブロッキングパイプに対し固定長の同期読み取りだけを行う。
+        unsafe {
+            if self.0.sent.is_none() {
+                if ConnectNamedPipe(h, null_mut()) == 0 {
+                    match GetLastError() {
+                        ERROR_PIPE_CONNECTED => (),
+                        ERROR_PIPE_LISTENING => return false,
+                        _ => {
+                            DisconnectNamedPipe(h);
+                            return false;
+                        }
+                    }
+                }
+                self.0.sent = Some(Instant::now());
+            }
+            let mut data = [0; 4];
+            let mut n = 0;
+            let ok = ReadFile(h, data.as_mut_ptr(), 4, &mut n, null_mut());
+            if ok == 0
+                && GetLastError() == ERROR_NO_DATA
+                && self
+                    .0
+                    .sent
+                    .is_some_and(|at| at.elapsed() < Duration::from_millis(500))
+            {
+                return false;
+            }
+            DisconnectNamedPipe(h);
+            self.0.sent = None;
+            ok != 0 && n == 4 && data == *b"STOP"
+        }
+    }
+}
+
+/// 接続先のプロセスだけを待機する。強制終了は行わない。
+pub fn stop_collector() -> io::Result<()> {
+    stop_at(test_id())
+}
+#[cfg(debug_assertions)]
+pub fn stop_test_collector(id: u32) -> io::Result<()> {
+    stop_at(Some(id))
+}
+fn stop_at(id: Option<u32>) -> io::Result<()> {
+    let sid = current_sid()?;
+    // SAFETY: ローカルパイプのみ。成功したハンドルを個別に所有し、同期書き込み中はデータを保持する。
+    unsafe {
+        let raw = CreateFileW(
+            path(&sid, "stop", id).as_ptr(),
+            FILE_WRITE_DATA | GENERIC_READ,
+            0,
+            null(),
+            OPEN_EXISTING,
+            SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
+            null_mut(),
+        );
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let pipe = OwnedHandle::from_raw_handle(raw);
+        verify_owner(&pipe, &sid)?;
+        let mut pid = 0;
+        check(GetNamedPipeServerProcessId(raw, &mut pid))?;
+        let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if process.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let process = OwnedHandle::from_raw_handle(process);
+        let mut n = 0;
+        check(WriteFile(raw, b"STOP".as_ptr(), 4, &mut n, null_mut()))?;
+        if n != 4 {
+            return Err(io::ErrorKind::WriteZero.into());
+        }
+        if WaitForSingleObject(process.as_raw_handle(), 5000) != WAIT_OBJECT_0 {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    }
+}
+
 fn verify_owner(h: &OwnedHandle, sid: &str) -> io::Result<()> {
     let mut owner = null_mut();
     let mut sd = null_mut();
