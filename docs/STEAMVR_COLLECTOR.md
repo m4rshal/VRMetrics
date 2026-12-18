@@ -12,7 +12,7 @@ Phase 1.4 の [OpenVR PoC](OPENVR_POC.md) を本番 Collector に昇格したも
 
 - 1 秒ごとに接続を試行する。終了通知（`Quit` / `DriverRequestedQuit`）を受けたら Context を破棄し、次の周期で再接続する。
 - 取得インターフェースが失われた場合も破棄して再接続する。
-- 既知の未起動以外の初期化エラーも `not_running` として扱い、OpenVR のエラーコードを stderr に 1 回記録する。CI（SteamVR なし）で想定外のエラーが出たため、`Failed` にせず状態として報告する。他の Collector は独立して動く。
+- 既知の未起動以外の初期化エラーも `not_running` として扱い、OpenVR のエラーコードを stderr に 1 回記録する。SteamVR 未インストールの CI では `VRInitError_Init_PathRegistryNotFound` が返ることを CI ログで確認した。`Failed` にせず状態として報告する。他の Collector は独立して動く。
 
 ## 1 秒集約
 
