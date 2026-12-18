@@ -43,13 +43,7 @@ mod desktop {
         },
         Page {
             title: "SteamVR",
-            rows: &[
-                "Runtime",
-                "Frame rate",
-                "GPU frame time (p95)",
-                "Dropped frames",
-                "Reprojected frames",
-            ],
+            rows: &[],
         },
         Page {
             title: "Sessions",
@@ -345,6 +339,7 @@ mod desktop {
                         .sections(self.page.title == "System", &self.drives, self.secondary)
                 }
                 "GPU" => self.state.gpu_sections(self.gpu_choice.as_deref(), true),
+                "SteamVR" => self.state.steamvr_sections(true),
                 "Settings" => vec![],
                 _ => vec![crate::metrics::Section {
                     title: "Unavailable".into(),
@@ -361,6 +356,7 @@ mod desktop {
                     2..2,
                     self.state.gpu_sections(self.gpu_choice.as_deref(), false),
                 );
+                sections.extend(self.state.steamvr_sections(false));
             }
             let body = div()
                 .id(gpui_kit::SharedString::from(format!(
@@ -529,7 +525,10 @@ mod desktop {
         for (i, page) in PAGES.iter().enumerate() {
             assert!(
                 !page.rows.is_empty()
-                    || matches!(page.title, "Overview" | "System" | "Settings" | "GPU")
+                    || matches!(
+                        page.title,
+                        "Overview" | "System" | "Settings" | "GPU" | "SteamVR"
+                    )
             );
             assert!(PAGES[..i].iter().all(|other| other.title != page.title));
         }

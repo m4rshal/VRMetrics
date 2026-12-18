@@ -35,6 +35,8 @@ pub fn format_value(key: &str, n: Option<f64>) -> String {
         "power_w" => return format!("{n:.1} W"),
         k if k.ends_with("_mhz") => return format!("{n:.0} MHz"),
         k if k.ends_with("_kb_sec") => return format!("{n:.0} KB/s"),
+        k if k.ends_with("_fps") => return format!("{n:.1} FPS"),
+        k if k.ends_with("_hz") => return format!("{n:.0} Hz"),
         _ => {}
     }
     if key.ends_with("_pct") {
@@ -77,6 +79,26 @@ fn gpu_name(s: &MetricSample) -> &str {
 
 fn show(row: Option<&MetricSample>, key: &str) -> String {
     format_value(key, row.and_then(|s| get(s, key)))
+}
+/// 件数は単位を付けず整数で表示する。
+fn count(row: Option<&MetricSample>, key: &str) -> String {
+    match row.and_then(|s| get(s, key)) {
+        Some(n) => format!("{n:.0}"),
+        None => NA.into(),
+    }
+}
+fn text(row: Option<&MetricSample>, key: &str) -> String {
+    row.and_then(|s| text_field(s, key))
+        .unwrap_or(NA)
+        .to_owned()
+}
+fn steamvr_state(status: Option<&MetricSample>) -> &'static str {
+    match status.and_then(|s| text_field(s, "state")) {
+        Some("active") => "Active",
+        Some("no_hmd") => "HMD not connected",
+        Some("not_running") => "Not running",
+        _ => NA,
+    }
 }
 fn core_order(s: &MetricSample) -> (u32, u32) {
     let id = &s.tags["core"];
@@ -144,6 +166,66 @@ impl DisplayState {
             "memory_mhz",
         ]
         .map(|k| gpu.and_then(|s| get(s, k)))
+    }
+    /// SteamVR の状態と Frame Timing。値が無いものは Unavailable と表示し、0 で代用しない。
+    pub fn steamvr_sections(&self, detail: bool) -> Vec<Section> {
+        let rows = self.rows("steamvr");
+        let status = rows.iter().find(|s| s.measurement == "steamvr_status");
+        let frame = rows.iter().find(|s| s.measurement == "steamvr_frame");
+        let state = match self.0.as_ref().and_then(|s| s.sources.get("steamvr")) {
+            Some(Source::Ready(_)) => steamvr_state(status).to_owned(),
+            Some(Source::Stale) => "Collector stale".to_owned(),
+            Some(Source::Failed | Source::Panicked) => "Collector error".to_owned(),
+            None => NA.to_owned(),
+        };
+        let mut main = Section::new(format!("SteamVR  /  {state}"));
+        main.add("Application FPS", show(frame, "app_fps"));
+        main.add("HMD refresh rate", show(status, "hmd_refresh_hz"));
+        main.add("Frame budget", show(status, "frame_budget_ms"));
+        main.add("GPU frame time (p95)", show(frame, "gpu_frame_p95_ms"));
+        main.add("Reprojection rate", show(frame, "reprojection_rate_pct"));
+        main.add("Dropped frames / s", count(frame, "dropped_frames"));
+        if !detail {
+            return vec![main];
+        }
+        let mut timing = Section::new("Frame timing (1 s)");
+        for (label, key) in [
+            ("CPU frame average", "cpu_frame_avg_ms"),
+            ("CPU frame p95", "cpu_frame_p95_ms"),
+            ("CPU frame p99", "cpu_frame_p99_ms"),
+            ("GPU frame average", "gpu_frame_avg_ms"),
+            ("GPU frame p95", "gpu_frame_p95_ms"),
+            ("GPU frame p99", "gpu_frame_p99_ms"),
+            ("Compositor frame average", "compositor_frame_avg_ms"),
+            ("Compositor frame p95", "compositor_frame_p95_ms"),
+        ] {
+            timing.add(label, show(frame, key));
+        }
+        let mut frames = Section::new("Frame counts (1 s)");
+        for (label, key) in [
+            ("Observed frames", "frames"),
+            ("Missing frames", "missing_frames"),
+            ("Dropped frames", "dropped_frames"),
+            ("Reprojected frames", "reprojected_frames"),
+            ("Motion smoothing frames", "motion_smoothing_frames"),
+        ] {
+            frames.add(label, count(frame, key));
+        }
+        let mut hmd = Section::new("HMD & session");
+        hmd.add("Model", text(status, "hmd_model"));
+        hmd.add(
+            "Recommended render size",
+            match (
+                status.and_then(|s| get(s, "recommended_render_width")),
+                status.and_then(|s| get(s, "recommended_render_height")),
+            ) {
+                (Some(w), Some(h)) => format!("{w:.0} × {h:.0}"),
+                _ => NA.into(),
+            },
+        );
+        hmd.add("Counter resets", count(status, "session_resets"));
+        hmd.add("Motion smoothing enabled", NA);
+        vec![main, timing, frames, hmd]
     }
     pub fn gpu_sections(&self, id: Option<&str>, detail: bool) -> Vec<Section> {
         let gpu = self.gpu(id);
@@ -499,7 +581,7 @@ mod tests {
         view.0 = Some(s.clone());
         assert!(view.status().contains("missing gpu"));
         info.capabilities
-            .extend(["gpu", "gpu_model"].map(String::from));
+            .extend(["gpu", "gpu_model", "steamvr"].map(String::from));
         s.collector = Some(info.clone());
         view.0 = Some(s.clone());
         assert!(view.status().starts_with("Connected"));
@@ -511,6 +593,55 @@ mod tests {
         view.0 = Some(s);
         assert!(view.status().contains("Version mismatch"));
         assert!(view.status().contains("Restart collector"));
+    }
+    #[test]
+    fn steamvr_states_never_show_missing_values_as_zero() {
+        let value = |sections: &[Section], title: &str, label: &str| -> String {
+            sections
+                .iter()
+                .find(|s| s.title.contains(title))
+                .and_then(|s| s.rows.iter().find(|(l, _)| l == label))
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        let mut view = DisplayState::default();
+        assert!(value(&view.steamvr_sections(false), "SteamVR", "Application FPS") == NA);
+        let mut s = Snapshot::default();
+        s.sources.insert(
+            "steamvr".into(),
+            Source::Ready(vec![MetricSample {
+                measurement: "steamvr_status".into(),
+                tags: Default::default(),
+                fields: [("state".to_string(), Field::Text("not_running".into()))]
+                    .into_iter()
+                    .collect(),
+                timestamp_ns: 0,
+            }]),
+        );
+        view.0 = Some(s.clone());
+        let overview = view.steamvr_sections(false);
+        assert_eq!(overview[0].title, "SteamVR  /  Not running");
+        assert_eq!(value(&overview, "SteamVR", "Application FPS"), NA);
+        assert_eq!(value(&overview, "SteamVR", "Dropped frames / s"), NA);
+        s.sources.insert("steamvr".into(), Source::Failed);
+        view.0 = Some(s.clone());
+        assert_eq!(
+            view.steamvr_sections(false)[0].title,
+            "SteamVR  /  Collector error"
+        );
+        s.sources.insert("steamvr".into(), Source::Stale);
+        view.0 = Some(s);
+        assert_eq!(
+            view.steamvr_sections(true)[0].title,
+            "SteamVR  /  Collector stale"
+        );
+    }
+    #[test]
+    fn steamvr_units_are_explicit() {
+        assert_eq!(format_value("app_fps", Some(89.96)), "90.0 FPS");
+        assert_eq!(format_value("hmd_refresh_hz", Some(90.)), "90 Hz");
+        assert_eq!(format_value("gpu_frame_p95_ms", Some(7.5)), "7.500 ms");
+        assert_eq!(format_value("reprojection_rate_pct", Some(2.5)), "2.5%");
     }
     #[test]
     fn display_units() {

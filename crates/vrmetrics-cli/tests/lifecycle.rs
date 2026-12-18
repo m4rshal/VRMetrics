@@ -39,10 +39,24 @@ fn wait_ready(child: &mut Child) -> u64 {
         if let Ok(ref snapshot) = result
             && let Some(Source::Ready(rows)) = snapshot.sources.get("memory")
             && rows.iter().any(|r| r.fields.contains_key("ram_used_bytes"))
+            && let Some(steamvr) = snapshot.sources.get("steamvr")
         {
             let info = snapshot.collector.as_ref().expect("Collector metadata");
             assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
             assert!(info.capabilities.iter().any(|c| c == "gpu_model"));
+            assert!(info.capabilities.iter().any(|c| c == "steamvr"));
+            // SteamVR の有無に関わらず、状態は必ず報告される。欠損を 0 の値として出さない。
+            match steamvr {
+                Source::Ready(rows) => assert!(rows.iter().any(|r| {
+                    r.measurement == "steamvr_status"
+                        && matches!(
+                            r.fields.get("state"),
+                            Some(vrmetrics_core::Field::Text(s))
+                                if matches!(s.as_str(), "not_running" | "no_hmd" | "active")
+                        )
+                })),
+                other => panic!("steamvr collector not ready: {other:?}"),
+            }
             return snapshot.sequence;
         }
         assert!(Instant::now() < end, "no snapshot: {result:?}");

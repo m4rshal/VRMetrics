@@ -6,7 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const REQUIRED: &[&str] = &["cpu", "memory", "disk", "network", "gpu", "gpu_model"];
+const REQUIRED: &[&str] = &[
+    "cpu",
+    "memory",
+    "disk",
+    "network",
+    "gpu",
+    "gpu_model",
+    "steamvr",
+];
 
 pub fn compatibility(s: &vrmetrics_ipc::Snapshot) -> Result<(), String> {
     let Some(info) = &s.collector else {

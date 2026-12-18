@@ -1,0 +1,335 @@
+//! OpenVR Frame Timing の重複排除・欠損検出・1秒集約。
+//! OpenVR に依存しないため、全分岐を単体テストで検証する。
+
+/// 1 フレーム分の観測値（OpenVR `Compositor_FrameTiming` の必要項目）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub index: u32,
+    /// `m_flSystemTimeInSeconds`。SteamVR の起動時刻基準。
+    pub system_time_s: f64,
+    /// `m_flClientFrameIntervalMs`: WaitGetPoses 間隔（アプリ側のフレーム時間）。
+    pub cpu_ms: f32,
+    /// `m_flTotalRenderGpuMs`: 描画 GPU 時間。
+    pub gpu_ms: f32,
+    /// `m_flCompositorRenderGpuMs`: コンポジターの GPU 時間。
+    pub compositor_ms: f32,
+    /// `m_nNumDroppedFrames`: コンポジターが同じ絵を再走査した回数。
+    pub dropped: u32,
+    pub reprojected: bool,
+    pub motion_smoothing: bool,
+}
+
+/// 1 秒あたりに保持する最大フレーム数。超過時はパーセンタイルを欠損にする。
+pub const CAPACITY: usize = 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stats {
+    pub average: f64,
+    pub min: f64,
+    pub max: f64,
+    pub p95: f64,
+    pub p99: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Summary {
+    /// 前回集約からのフレーム番号の増分 / 観測時刻の増分。前回が無い、または時刻が進まない場合は欠損。
+    pub app_fps: Option<f64>,
+    pub frames: u32,
+    /// 観測できなかったフレーム番号の数（履歴範囲外や取得間隔の欠落）。
+    pub missing: u32,
+    pub dropped: u32,
+    pub reprojected: u32,
+    pub motion_smoothing: u32,
+    pub cpu: Option<Stats>,
+    pub gpu: Option<Stats>,
+    pub compositor: Option<Stats>,
+}
+
+#[derive(Default)]
+struct Window {
+    frames: u32,
+    missing: u32,
+    dropped: u32,
+    reprojected: u32,
+    motion_smoothing: u32,
+    cpu: Vec<f64>,
+    gpu: Vec<f64>,
+    compositor: Vec<f64>,
+}
+
+#[derive(Default)]
+pub struct Aggregator {
+    last: Option<Frame>,
+    window_start: Option<Frame>,
+    window: Window,
+    resets: u32,
+}
+
+impl Aggregator {
+    /// SteamVR セッション内でフレーム番号が戻った回数。
+    pub fn resets(&self) -> u32 {
+        self.resets
+    }
+
+    /// 新しい順（`frames_ago` 昇順）の履歴を受け取り、未観測のフレームだけを取り込む。
+    /// 最新のフレーム番号が直前の観測より小さい場合は、コンポジターのカウンターリセットとみなす。
+    pub fn observe(&mut self, newest_first: &[Frame]) {
+        let Some(newest) = newest_first.first() else {
+            return;
+        };
+        if self.last.is_some_and(|last| newest.index < last.index) {
+            self.restart();
+            self.resets += 1;
+        }
+        let last_index = self.last.map(|f| f.index);
+        let fresh: Vec<Frame> = newest_first
+            .iter()
+            .take_while(|f| last_index.is_none_or(|last| f.index > last))
+            .copied()
+            .collect();
+        for frame in fresh.into_iter().rev() {
+            self.accept(frame);
+        }
+    }
+
+    fn accept(&mut self, frame: Frame) {
+        if self.last.is_some_and(|last| frame.index <= last.index) {
+            return;
+        }
+        if let Some(last) = self.last {
+            self.window.missing = self
+                .window
+                .missing
+                .saturating_add(frame.index.saturating_sub(last.index).saturating_sub(1));
+        }
+        let w = &mut self.window;
+        w.frames = w.frames.saturating_add(1);
+        w.dropped = w.dropped.saturating_add(frame.dropped);
+        w.reprojected += u32::from(frame.reprojected);
+        w.motion_smoothing += u32::from(frame.motion_smoothing);
+        if (w.frames as usize) <= CAPACITY {
+            push_finite(&mut w.cpu, frame.cpu_ms);
+            push_finite(&mut w.gpu, frame.gpu_ms);
+            push_finite(&mut w.compositor, frame.compositor_ms);
+        }
+        self.last = Some(frame);
+    }
+
+    /// 観測基準を捨てる。SteamVR の切断や HMD 未接続の間に使い、欠損として数えないようにする。
+    pub fn restart(&mut self) {
+        self.last = None;
+        self.window_start = None;
+        self.window = Window::default();
+    }
+
+    /// 1 秒分の集約を返し、次の区間を開始する。
+    pub fn flush(&mut self) -> Option<Summary> {
+        let last = self.last?;
+        let w = std::mem::take(&mut self.window);
+        let app_fps = self.window_start.and_then(|start| {
+            let frames = last.index.checked_sub(start.index)?;
+            let seconds = last.system_time_s - start.system_time_s;
+            (frames > 0 && seconds > 0.).then(|| f64::from(frames) / seconds)
+        });
+        self.window_start = Some(last);
+        let retained = w.frames as usize <= CAPACITY;
+        Some(Summary {
+            app_fps,
+            frames: w.frames,
+            missing: w.missing,
+            dropped: w.dropped,
+            reprojected: w.reprojected,
+            motion_smoothing: w.motion_smoothing,
+            cpu: stats(w.cpu, retained),
+            gpu: stats(w.gpu, retained),
+            compositor: stats(w.compositor, retained),
+        })
+    }
+}
+
+fn push_finite(values: &mut Vec<f64>, value: f32) {
+    if value.is_finite() && value >= 0. {
+        values.push(f64::from(value));
+    }
+}
+
+fn stats(mut values: Vec<f64>, retained: bool) -> Option<Stats> {
+    if !retained || values.is_empty() {
+        return None;
+    }
+    values.sort_by(f64::total_cmp);
+    let n = values.len();
+    let rank = |p: f64| values[((p * n as f64).ceil() as usize).clamp(1, n) - 1];
+    Some(Stats {
+        average: values.iter().sum::<f64>() / n as f64,
+        min: values[0],
+        max: values[n - 1],
+        p95: rank(0.95),
+        p99: rank(0.99),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(index: u32, time_s: f64) -> Frame {
+        Frame {
+            index,
+            system_time_s: time_s,
+            cpu_ms: 11.,
+            gpu_ms: 5.,
+            compositor_ms: 1.,
+            dropped: 0,
+            reprojected: false,
+            motion_smoothing: false,
+        }
+    }
+
+    /// 新しい順の履歴を作る。
+    fn history(range: std::ops::RangeInclusive<u32>) -> Vec<Frame> {
+        range.rev().map(|i| frame(i, f64::from(i) / 90.)).collect()
+    }
+
+    #[test]
+    fn duplicate_indices_are_counted_once() {
+        let mut a = Aggregator::default();
+        a.observe(&history(1..=5));
+        a.observe(&history(1..=5));
+        let s = a.flush().unwrap();
+        assert_eq!(s.frames, 5);
+        assert_eq!(s.missing, 0);
+    }
+
+    #[test]
+    fn gap_between_observations_is_missing() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(1, 0.1)]);
+        a.observe(&[frame(4, 0.4)]);
+        let s = a.flush().unwrap();
+        assert_eq!(s.frames, 2);
+        assert_eq!(s.missing, 2);
+    }
+
+    #[test]
+    fn gap_inside_one_history_is_missing() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(10, 0.1), frame(7, 0.07)]);
+        assert_eq!(a.flush().unwrap().missing, 2);
+    }
+
+    #[test]
+    fn counter_reset_restarts_baseline() {
+        let mut a = Aggregator::default();
+        a.observe(&history(500..=505));
+        a.flush();
+        a.observe(&history(1..=3));
+        assert_eq!(a.resets(), 1);
+        let s = a.flush().unwrap();
+        assert_eq!(s.frames, 3);
+        assert_eq!(s.missing, 0);
+        assert_eq!(s.app_fps, None);
+    }
+
+    #[test]
+    fn app_fps_uses_index_delta_over_system_time() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(0, 0.0)]);
+        a.flush();
+        a.observe(&history(1..=90));
+        let s = a.flush().unwrap();
+        let fps = s.app_fps.unwrap();
+        assert!((fps - 90.).abs() < 1e-9, "{fps}");
+    }
+
+    #[test]
+    fn app_fps_counts_unobserved_frames() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(0, 0.0)]);
+        a.flush();
+        a.observe(&[frame(60, 60. / 90.)]);
+        let fps = a.flush().unwrap().app_fps.unwrap();
+        assert!((fps - 90.).abs() < 1e-9, "{fps}");
+    }
+
+    #[test]
+    fn no_fps_without_elapsed_time() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(0, 1.)]);
+        a.flush();
+        assert_eq!(a.flush().unwrap().app_fps, None);
+    }
+
+    #[test]
+    fn percentiles_use_nearest_rank() {
+        let mut a = Aggregator::default();
+        let frames: Vec<Frame> = (1..=100)
+            .rev()
+            .map(|i| Frame {
+                cpu_ms: i as f32,
+                ..frame(i, f64::from(i))
+            })
+            .collect();
+        a.observe(&frames);
+        let cpu = a.flush().unwrap().cpu.unwrap();
+        assert_eq!(cpu.min, 1.);
+        assert_eq!(cpu.max, 100.);
+        assert!((cpu.average - 50.5).abs() < 1e-9);
+        assert_eq!(cpu.p95, 95.);
+        assert_eq!(cpu.p99, 99.);
+    }
+
+    #[test]
+    fn reprojection_and_drops_are_counted_separately() {
+        let mut a = Aggregator::default();
+        let frames = [
+            Frame {
+                dropped: 2,
+                reprojected: true,
+                ..frame(2, 0.2)
+            },
+            Frame {
+                motion_smoothing: true,
+                ..frame(1, 0.1)
+            },
+            frame(0, 0.),
+        ];
+        a.observe(&frames);
+        let s = a.flush().unwrap();
+        assert_eq!((s.dropped, s.reprojected, s.motion_smoothing), (2, 1, 1));
+    }
+
+    #[test]
+    fn non_finite_values_are_unavailable_not_zero() {
+        let mut a = Aggregator::default();
+        a.observe(&[Frame {
+            gpu_ms: f32::NAN,
+            ..frame(1, 0.1)
+        }]);
+        let s = a.flush().unwrap();
+        assert_eq!(s.gpu, None);
+        assert!(s.cpu.is_some());
+    }
+
+    #[test]
+    fn overflow_makes_stats_unavailable_but_keeps_counts() {
+        let mut a = Aggregator::default();
+        let frames: Vec<Frame> = (0..=CAPACITY as u32)
+            .rev()
+            .map(|i| frame(i, f64::from(i)))
+            .collect();
+        a.observe(&frames);
+        let s = a.flush().unwrap();
+        assert_eq!(s.frames as usize, CAPACITY + 1);
+        assert_eq!(s.cpu, None);
+    }
+
+    #[test]
+    fn empty_window_reports_nothing() {
+        let mut a = Aggregator::default();
+        assert_eq!(a.flush(), None);
+        a.observe(&[]);
+        assert_eq!(a.flush(), None);
+    }
+}
