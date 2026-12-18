@@ -141,15 +141,10 @@ mod desktop {
                         .await;
                     if this
                         .update(cx, |view, cx| {
-                            if view.state.0.is_some() != next.0.is_some() {
-                                eprintln!(
-                                    "Collector {}",
-                                    if next.0.is_some() {
-                                        "connected"
-                                    } else {
-                                        "disconnected"
-                                    }
-                                );
+                            if view.state.0.is_some() != next.0.is_some()
+                                || view.state.warning() != next.warning()
+                            {
+                                eprintln!("{}", next.status());
                             }
                             let now = Instant::now();
                             view.history
@@ -230,9 +225,10 @@ mod desktop {
                     .await;
                 let _ = this.update(cx, |v, cx| {
                     v.busy = false;
-                    v.message = result
-                        .map(String::from)
-                        .unwrap_or_else(|e| format!("Collector: {e}"));
+                    v.message = match result {
+                        Ok(msg) => msg.into(),
+                        Err(e) => format!("Collector: {e}"),
+                    };
                     cx.notify();
                 });
             })
@@ -403,7 +399,11 @@ mod desktop {
                 .child(
                     div()
                         .text_sm()
-                        .text_color(rgb(MUTED))
+                        .text_color(rgb(if self.state.warning().is_some() {
+                            0xffcd8b
+                        } else {
+                            MUTED
+                        }))
                         .mb_3()
                         .child(self.state.status()),
                 )

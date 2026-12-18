@@ -41,7 +41,9 @@ fn main() -> std::io::Result<()> {
         }
         _ => return Err(invalid()),
     };
-    let mut server = Server::bind()?;
+    let mut server = Server::bind().map_err(|err| {
+        io::Error::new(err.kind(), format!("Cannot claim Collector pipe ({err}). Another Collector may already be running. Check the dashboard and use Restart collector if needed."))
+    })?;
     let mut control = vrmetrics_ipc::StopListener::bind()
         .map_err(|e| eprintln!("Collector control unavailable: {e}"))
         .ok();

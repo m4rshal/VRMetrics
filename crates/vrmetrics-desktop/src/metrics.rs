@@ -85,17 +85,19 @@ fn core_order(s: &MetricSample) -> (u32, u32) {
         .unwrap_or((u32::MAX, u32::MAX))
 }
 impl DisplayState {
+    pub fn warning(&self) -> Option<String> {
+        crate::control::compatibility(self.0.as_ref()?).err()
+    }
     pub fn status(&self) -> String {
+        if let Some(warning) = self.warning() {
+            return warning;
+        }
         match &self.0 {
-            // 起動直後はメモリだけ届くことがある。複数周期続いた場合のみ案内する。
-            Some(s)
-                if s.sequence >= 4 && s.sources.len() == 1 && s.sources.contains_key("memory") =>
-            {
-                "Connected  /  Memory only  /  Check Collector version".into()
-            }
             Some(s) => format!(
-                "Connected  /  Snapshot {}  /  Dropped {}",
-                s.sequence, s.dropped
+                "Connected  /  Collector {}  /  Snapshot {}  /  Dropped {}",
+                env!("CARGO_PKG_VERSION"),
+                s.sequence,
+                s.dropped
             ),
             None => "Collector offline  /  Retrying…".into(),
         }
@@ -479,24 +481,36 @@ mod tests {
         );
     }
     #[test]
-    fn memory_only_notice_skips_startup_and_clears_on_reconnect() {
-        let mut snapshot = Snapshot {
-            sequence: 1,
-            ..Default::default()
+    fn compatibility_is_independent_of_received_metrics() {
+        let mut view = DisplayState::default();
+        assert!(!view.status().contains("Connected"));
+        let mut s = Snapshot::default();
+        s.sources.insert("memory".into(), Source::Ready(vec![]));
+        view.0 = Some(s.clone());
+        assert!(view.status().contains("Legacy Collector"));
+        assert!(!view.status().contains("Connected"));
+        let mut info = vrmetrics_ipc::CollectorInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            capabilities: ["cpu", "disk", "network", "memory", "extra"]
+                .map(String::from)
+                .into(),
         };
-        snapshot
-            .sources
-            .insert("memory".into(), Source::Ready(vec![]));
-        let mut view = DisplayState(Some(snapshot));
-        assert!(!view.status().contains("Memory only"));
-        view.0.as_mut().unwrap().sequence = 553;
-        assert!(view.status().contains("Memory only"));
-        view.0
-            .as_mut()
-            .unwrap()
-            .sources
-            .insert("cpu".into(), Source::Ready(vec![]));
-        assert!(!view.status().contains("Memory only"));
+        s.collector = Some(info.clone());
+        view.0 = Some(s.clone());
+        assert!(view.status().contains("missing gpu"));
+        info.capabilities
+            .extend(["gpu", "gpu_model"].map(String::from));
+        s.collector = Some(info.clone());
+        view.0 = Some(s.clone());
+        assert!(view.status().starts_with("Connected"));
+        s.sources.insert("gpu".into(), Source::Failed);
+        view.0 = Some(s.clone());
+        assert!(view.warning().is_none());
+        info.version = "0.0.0".into();
+        s.collector = Some(info);
+        view.0 = Some(s);
+        assert!(view.status().contains("Version mismatch"));
+        assert!(view.status().contains("Restart collector"));
     }
     #[test]
     fn display_units() {
