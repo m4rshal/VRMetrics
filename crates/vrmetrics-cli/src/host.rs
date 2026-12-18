@@ -89,6 +89,7 @@ impl Host {
                 "gpu",
                 "gpu_model",
                 "steamvr",
+                "steamvr_present",
             ]
             .map(String::from)
             .into(),

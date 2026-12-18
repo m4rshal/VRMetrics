@@ -15,8 +15,8 @@ pub struct Frame {
     pub compositor_ms: f32,
     /// `m_nNumDroppedFrames`: コンポジターが同じ絵を再走査した回数。
     pub dropped: u32,
-    pub reprojected: bool,
-    pub motion_smoothing: bool,
+    pub presents: u32,
+    pub flags: u32,
 }
 
 /// 1 秒あたりに保持する最大フレーム数。超過時はパーセンタイルを欠損にする。
@@ -35,6 +35,7 @@ pub struct Stats {
 pub struct Summary {
     /// 前回集約からのフレーム番号の増分 / 観測時刻の増分。前回が無い、または時刻が進まない場合は欠損。
     pub app_fps: Option<f64>,
+    pub compositor_fps: Option<f64>,
     pub frames: u32,
     /// 観測できなかったフレーム番号の数（履歴範囲外や取得間隔の欠落）。
     pub missing: u32,
@@ -48,6 +49,7 @@ pub struct Summary {
 
 #[derive(Default)]
 struct Window {
+    presents: u64,
     frames: u32,
     missing: u32,
     dropped: u32,
@@ -106,10 +108,14 @@ impl Aggregator {
         let w = &mut self.window;
         w.frames = w.frames.saturating_add(1);
         w.dropped = w.dropped.saturating_add(frame.dropped);
-        w.reprojected += u32::from(frame.reprojected);
-        w.motion_smoothing += u32::from(frame.motion_smoothing);
+        w.presents += u64::from(frame.presents);
+        // Async (0x04) はモード。CPU/GPU 理由と複数提示が重なっても1回だけ数える。
+        w.reprojected += u32::from(frame.flags & 0x03 != 0 || frame.presents > 1);
+        w.motion_smoothing += u32::from(frame.flags & 0x08 != 0);
         if (w.frames as usize) <= CAPACITY {
-            push_finite(&mut w.cpu, frame.cpu_ms);
+            if frame.cpu_ms > 0. {
+                push_finite(&mut w.cpu, frame.cpu_ms);
+            }
             push_finite(&mut w.gpu, frame.gpu_ms);
             push_finite(&mut w.compositor, frame.compositor_ms);
         }
@@ -127,15 +133,23 @@ impl Aggregator {
     pub fn flush(&mut self) -> Option<Summary> {
         let last = self.last?;
         let w = std::mem::take(&mut self.window);
-        let app_fps = self.window_start.and_then(|start| {
-            let frames = last.index.checked_sub(start.index)?;
+        if w.frames == 0 {
+            return None;
+        }
+        let rates = self.window_start.and_then(|start| {
             let seconds = last.system_time_s - start.system_time_s;
-            (frames > 0 && seconds > 0.).then(|| f64::from(frames) / seconds)
+            (seconds.is_finite() && seconds > 0.)
+                .then_some((last.index.checked_sub(start.index)?, seconds))
         });
+        let app_fps = rates.map(|(count, seconds)| f64::from(count) / seconds);
+        let compositor_fps = rates
+            .filter(|_| w.missing == 0)
+            .map(|(_, seconds)| w.presents as f64 / seconds);
         self.window_start = Some(last);
         let retained = w.frames as usize <= CAPACITY;
         Some(Summary {
             app_fps,
+            compositor_fps,
             frames: w.frames,
             missing: w.missing,
             dropped: w.dropped,
@@ -182,8 +196,8 @@ mod tests {
             gpu_ms: 5.,
             compositor_ms: 1.,
             dropped: 0,
-            reprojected: false,
-            motion_smoothing: false,
+            presents: 1,
+            flags: 0,
         }
     }
 
@@ -258,7 +272,7 @@ mod tests {
         let mut a = Aggregator::default();
         a.observe(&[frame(0, 1.)]);
         a.flush();
-        assert_eq!(a.flush().unwrap().app_fps, None);
+        assert!(a.flush().is_none());
     }
 
     #[test]
@@ -286,11 +300,11 @@ mod tests {
         let frames = [
             Frame {
                 dropped: 2,
-                reprojected: true,
+                flags: 3,
                 ..frame(2, 0.2)
             },
             Frame {
-                motion_smoothing: true,
+                flags: 8,
                 ..frame(1, 0.1)
             },
             frame(0, 0.),
@@ -298,6 +312,58 @@ mod tests {
         a.observe(&frames);
         let s = a.flush().unwrap();
         assert_eq!((s.dropped, s.reprojected, s.motion_smoothing), (2, 1, 1));
+    }
+
+    #[test]
+    fn presentation_rate_and_event_counts() {
+        let mut a = Aggregator::default();
+        a.observe(&[frame(0, 0.)]);
+        a.flush();
+        let batch = [
+            Frame {
+                presents: 2,
+                flags: 3,
+                dropped: 2,
+                ..frame(3, 1.)
+            },
+            Frame {
+                presents: 3,
+                ..frame(2, 0.7)
+            },
+            Frame {
+                flags: 4,
+                ..frame(1, 0.3)
+            },
+        ];
+        a.observe(&batch);
+        a.observe(&batch);
+        let s = a.flush().unwrap();
+        assert_eq!((s.app_fps, s.compositor_fps), (Some(3.), Some(6.)));
+        assert_eq!((s.reprojected, s.dropped), (2, 2));
+        assert!(a.flush().is_none());
+        a.observe(&[frame(5, 2.)]);
+        assert_eq!(a.flush().unwrap().compositor_fps, None);
+    }
+
+    #[test]
+    fn zero_interval_is_missing_but_zero_gpu_time_is_valid() {
+        let mut a = Aggregator::default();
+        a.observe(&[Frame {
+            cpu_ms: 0.,
+            gpu_ms: 0.,
+            ..frame(1, 0.)
+        }]);
+        let s = a.flush().unwrap();
+        assert!(s.cpu.is_none());
+        assert_eq!(s.gpu.unwrap().average, 0.);
+        a.observe(&[
+            frame(3, 1.),
+            Frame {
+                cpu_ms: 0.,
+                ..frame(2, 0.5)
+            },
+        ]);
+        assert_eq!(a.flush().unwrap().cpu.unwrap().average, 11.);
     }
 
     #[test]

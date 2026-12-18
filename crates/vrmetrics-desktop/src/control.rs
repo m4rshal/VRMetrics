@@ -14,6 +14,7 @@ const REQUIRED: &[&str] = &[
     "gpu",
     "gpu_model",
     "steamvr",
+    "steamvr_present",
 ];
 
 pub fn compatibility(s: &vrmetrics_ipc::Snapshot) -> Result<(), String> {

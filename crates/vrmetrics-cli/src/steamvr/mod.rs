@@ -28,11 +28,6 @@ const SAMPLE_INTERVAL: Duration = Duration::from_millis(20);
 /// 1 回の取得で遡る履歴数。20ms 間隔で 120Hz 相当を十分に覆う。
 const HISTORY_PROBE: u32 = 16;
 const PROPERTY_REFRESH_WINDOWS: u32 = 10;
-/// `VRCompositor_ReprojectionReason_Cpu | _Gpu`。実際に再投影が行われたことを示す。
-const REPROJECTION_REASON: u32 = 0x01 | 0x02;
-/// `VRCompositor_ReprojectionMotion`。モーションスムージングが発動したフレーム。
-const REPROJECTION_MOTION: u32 = 0x08;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
     NotRunning,
@@ -145,7 +140,8 @@ impl Session {
     /// 新しい順・重複なしのフレーム履歴。取得できなければ `None`。
     fn frames(&self) -> Result<Option<Vec<Frame>>, Ended> {
         let compositor = self.cx.compositor().map_err(|_| Ended::Lost)?;
-        let mut frames: Vec<Frame> = (0..HISTORY_PROBE)
+        // 最新の提示回数は変わり得るため、次のフレームを確認してから集計する。
+        let mut frames: Vec<Frame> = (1..HISTORY_PROBE)
             .filter_map(|ago| compositor.get_frame_timing(ago))
             .map(|t| Frame {
                 index: t.m_nFrameIndex,
@@ -154,8 +150,8 @@ impl Session {
                 gpu_ms: t.m_flTotalRenderGpuMs,
                 compositor_ms: t.m_flCompositorRenderGpuMs,
                 dropped: t.m_nNumDroppedFrames,
-                reprojected: t.m_nReprojectionFlags & REPROJECTION_REASON != 0,
-                motion_smoothing: t.m_nReprojectionFlags & REPROJECTION_MOTION != 0,
+                presents: t.m_nNumFramePresents,
+                flags: t.m_nReprojectionFlags,
             })
             .collect();
         // 履歴より古い要求は最古のフレームを返すため、連続した同一番号を取り除く。
@@ -227,6 +223,7 @@ impl Session {
 
 fn put_summary(row: &mut MetricSample, s: &Summary) {
     put_float_opt(row, "app_fps", s.app_fps);
+    put_float_opt(row, "compositor_fps", s.compositor_fps);
     put_int(row, "frames", s.frames);
     put_int(row, "missing_frames", s.missing);
     put_int(row, "dropped_frames", s.dropped);

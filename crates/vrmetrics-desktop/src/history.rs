@@ -10,7 +10,7 @@ pub static PAINTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUs
 
 const LIMIT: usize = 300;
 const WINDOW: Duration = Duration::from_secs(LIMIT as u64);
-type Values = [Option<f64>; 6];
+type Values = [Option<f64>; 7];
 #[derive(Default)]
 pub struct History(VecDeque<(Instant, Values)>);
 impl History {
@@ -18,7 +18,12 @@ impl History {
     pub fn points(&self) -> usize {
         self.0.iter().filter(|(_, v)| v[0].is_some()).count()
     }
-    pub fn record(&mut self, now: Instant, values: Values) {
+    pub fn record(&mut self, now: Instant, values: [Option<f64>; 6]) {
+        let mut sample = [None; 7];
+        sample[..6].copy_from_slice(&values);
+        self.record_sample(now, sample);
+    }
+    pub fn record_sample(&mut self, now: Instant, values: Values) {
         while self.0.len() >= LIMIT
             || self
                 .0
@@ -63,20 +68,49 @@ impl History {
             ("Clocks", "GPU", "Memory".into(), "graphics_mhz"),
         ])
     }
+    pub fn steamvr_charts(&self) -> impl IntoElement {
+        self.draw([
+            ("FPS", "Application", "Compositor (est.)".into(), "app_fps"),
+            (
+                "Frame time",
+                "CPU interval",
+                "GPU total".into(),
+                "cpu_frame_avg_ms",
+            ),
+            (
+                "Frames / window",
+                "Reprojected",
+                "Dropped".into(),
+                "dropped_frames",
+            ),
+        ])
+    }
     fn draw(
         &self,
         specs: [(&'static str, &'static str, String, &'static str); 3],
     ) -> impl IntoElement {
         let last = self.0.back().map(|(_, v)| *v).unwrap_or_default();
+        let show_budget = specs[1].3 == "cpu_frame_avg_ms";
         let mut group = div().flex().gap_2().mb_3();
         for (index, (title, a, b, key)) in specs.into_iter().enumerate() {
             let offset = index * 2;
             let auto = !key.ends_with("_pct");
-            let lines = if b.is_empty() { 1 } else { 2 };
+            let budget = key == "cpu_frame_avg_ms";
+            let lines = if budget {
+                3
+            } else if b.is_empty() {
+                1
+            } else {
+                2
+            };
             let ceiling = if auto {
                 self.0
                     .iter()
-                    .flat_map(|(_, v)| v[offset..offset + 2].iter().flatten().copied())
+                    .flat_map(|(_, v)| {
+                        [v[offset], v[offset + 1], if budget { v[6] } else { None }]
+                            .into_iter()
+                            .flatten()
+                    })
                     .fold(1., f64::max)
             } else {
                 100.
@@ -86,10 +120,10 @@ impl History {
                 .iter()
                 .map(|(t, v)| {
                     let age = self.0.back().unwrap().0.duration_since(*t).as_secs_f32();
-                    (age, [v[offset], v[offset + 1]])
+                    (age, [v[offset], v[offset + 1], v[6]])
                 })
                 .collect::<Vec<_>>();
-            let colors = [0x66e2cf, 0x9eb8ff];
+            let colors = [0x66e2cf, 0x9eb8ff, 0xffcd8b];
             let mut card = div()
                 .flex_1()
                 .min_w_0()
@@ -104,13 +138,20 @@ impl History {
                         "100%".to_string()
                     }),
                 ));
-            for (i, label) in [a, &b].into_iter().enumerate() {
+            for (i, label) in [a, &b, "Budget"]
+                .into_iter()
+                .take(if show_budget { 3 } else { 2 })
+                .enumerate()
+            {
                 card = card.child(
                     div()
                         .text_color(rgb(colors[i]))
                         .text_xs()
                         .child(if i < lines {
-                            format!("{label}   {}", format_value(key, last[offset + i]))
+                            format!(
+                                "{label}   {}",
+                                format_value(key, last[if i == 2 { 6 } else { offset + i }])
+                            )
                         } else {
                             String::from(" ")
                         }),
@@ -137,7 +178,11 @@ impl History {
                                 win.paint_path(p, rgb(0x28354a));
                             }
                             for i in 0..lines {
-                                let mut path = PathBuilder::stroke(px(1.7));
+                                let mut path = PathBuilder::stroke(px(if show_budget && i == 0 {
+                                    3.
+                                } else {
+                                    1.7
+                                }));
                                 let mut prev = None;
                                 let mut drawn = false;
                                 for &(age, values) in &samples {
@@ -195,5 +240,5 @@ fn expiry_capacity_and_gaps() {
     assert!(h.0.iter().all(|(_, v)| v[3].is_none()));
     h.record(start + Duration::from_secs(650), [None; 6]);
     assert_eq!(h.0.len(), 1);
-    assert_eq!(h.0[0].1, [None; 6]);
+    assert_eq!(h.0[0].1, [None; 7]);
 }

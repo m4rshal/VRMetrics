@@ -73,6 +73,7 @@ mod desktop {
         tray: Option<Tray>,
         history: History,
         gpu_history: History,
+        steamvr_history: History,
         gpu_choice: Option<String>,
         last_gpu: Option<String>,
         message: String,
@@ -91,6 +92,7 @@ mod desktop {
                 tray: Tray::attach(window),
                 history: History::default(),
                 gpu_history: History::default(),
+                steamvr_history: History::default(),
                 gpu_choice: None,
                 last_gpu: None,
                 message: String::new(),
@@ -151,6 +153,8 @@ mod desktop {
                             }
                             view.gpu_history
                                 .record(now, next.gpu_trends(view.gpu_choice.as_deref()));
+                            view.steamvr_history
+                                .record_sample(now, next.steamvr_trends());
                             view.state = next;
                             if view.tray.as_ref().is_none_or(Tray::visible) {
                                 cx.notify();
@@ -356,7 +360,7 @@ mod desktop {
                     2..2,
                     self.state.gpu_sections(self.gpu_choice.as_deref(), false),
                 );
-                sections.extend(self.state.steamvr_sections(false));
+                sections.splice(0..0, self.state.steamvr_sections(false));
             }
             let body = div()
                 .id(gpui_kit::SharedString::from(format!(
@@ -408,7 +412,13 @@ mod desktop {
                         div()
                             .text_sm()
                             .mb_2()
-                            .text_color(rgb(0xffcd8b))
+                            .text_color(rgb(match self.message.as_str() {
+                                "Collector running"
+                                | "Collector already running"
+                                | "Collector stopped" => ACCENT,
+                                "Working…" => MUTED,
+                                _ => 0xffcd8b,
+                            }))
                             .child(self.message.clone()),
                     )
                 })
@@ -465,6 +475,9 @@ mod desktop {
                         self.history
                             .charts(self.secondary.filter(|c| !self.drives.shared(*c))),
                     )
+                })
+                .when(self.page.title == "SteamVR", |b| {
+                    b.child(self.steamvr_history.steamvr_charts())
                 })
                 .when(self.page.title == "GPU", |b| {
                     b.child(self.gpu_options(cx))

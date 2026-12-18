@@ -26,11 +26,12 @@ fn get(s: &MetricSample, k: &str) -> Option<f64> {
         Field::Float(n) => *n,
         _ => return None,
     };
-    (n.is_finite() && n >= 0.).then_some(n)
+    (n.is_finite() && n >= 0. && !(n == 0. && k.starts_with("cpu_frame_"))).then_some(n)
 }
 pub fn format_value(key: &str, n: Option<f64>) -> String {
     let Some(n) = n else { return NA.into() };
     match key {
+        "dropped_frames" => return format!("{n:.0}"),
         "temperature_c" => return format!("{n:.0} °C"),
         "power_w" => return format!("{n:.1} W"),
         k if k.ends_with("_mhz") => return format!("{n:.0} MHz"),
@@ -167,6 +168,24 @@ impl DisplayState {
         ]
         .map(|k| gpu.and_then(|s| get(s, k)))
     }
+    pub fn steamvr_trends(&self) -> [Option<f64>; 7] {
+        let rows = self.rows("steamvr");
+        let field = |measurement: &str, key: &str| {
+            rows.iter()
+                .find(|s| s.measurement == measurement)
+                .and_then(|s| get(s, key))
+        };
+        let frame = |key| field("steamvr_frame", key);
+        [
+            frame("app_fps"),
+            frame("compositor_fps"),
+            frame("cpu_frame_avg_ms"),
+            frame("gpu_frame_avg_ms"),
+            frame("reprojected_frames"),
+            frame("dropped_frames"),
+            field("steamvr_status", "frame_budget_ms"),
+        ]
+    }
     /// SteamVR の状態と Frame Timing。値が無いものは Unavailable と表示し、0 で代用しない。
     pub fn steamvr_sections(&self, detail: bool) -> Vec<Section> {
         let rows = self.rows("steamvr");
@@ -180,24 +199,25 @@ impl DisplayState {
         };
         let mut main = Section::new(format!("SteamVR  /  {state}"));
         main.add("Application FPS", show(frame, "app_fps"));
+        main.add("Compositor FPS (est.)", show(frame, "compositor_fps"));
         main.add("HMD refresh rate", show(status, "hmd_refresh_hz"));
         main.add("Frame budget", show(status, "frame_budget_ms"));
         main.add("GPU frame time (p95)", show(frame, "gpu_frame_p95_ms"));
         main.add("Reprojection rate", show(frame, "reprojection_rate_pct"));
-        main.add("Dropped frames / s", count(frame, "dropped_frames"));
+        main.add("Dropped frames / window", count(frame, "dropped_frames"));
         if !detail {
             return vec![main];
         }
         let mut timing = Section::new("Frame timing (1 s)");
         for (label, key) in [
-            ("CPU frame average", "cpu_frame_avg_ms"),
-            ("CPU frame p95", "cpu_frame_p95_ms"),
-            ("CPU frame p99", "cpu_frame_p99_ms"),
+            ("CPU interval average", "cpu_frame_avg_ms"),
+            ("CPU interval p95", "cpu_frame_p95_ms"),
+            ("CPU interval p99", "cpu_frame_p99_ms"),
             ("GPU frame average", "gpu_frame_avg_ms"),
             ("GPU frame p95", "gpu_frame_p95_ms"),
             ("GPU frame p99", "gpu_frame_p99_ms"),
-            ("Compositor frame average", "compositor_frame_avg_ms"),
-            ("Compositor frame p95", "compositor_frame_p95_ms"),
+            ("Compositor GPU average", "compositor_frame_avg_ms"),
+            ("Compositor GPU p95", "compositor_frame_p95_ms"),
         ] {
             timing.add(label, show(frame, key));
         }
@@ -214,7 +234,7 @@ impl DisplayState {
         let mut hmd = Section::new("HMD & session");
         hmd.add("Model", text(status, "hmd_model"));
         hmd.add(
-            "Recommended render size",
+            "Recommended render size (per eye)",
             match (
                 status.and_then(|s| get(s, "recommended_render_width")),
                 status.and_then(|s| get(s, "recommended_render_height")),
@@ -581,7 +601,7 @@ mod tests {
         view.0 = Some(s.clone());
         assert!(view.status().contains("missing gpu"));
         info.capabilities
-            .extend(["gpu", "gpu_model", "steamvr"].map(String::from));
+            .extend(["gpu", "gpu_model", "steamvr", "steamvr_present"].map(String::from));
         s.collector = Some(info.clone());
         view.0 = Some(s.clone());
         assert!(view.status().starts_with("Connected"));
@@ -622,7 +642,7 @@ mod tests {
         let overview = view.steamvr_sections(false);
         assert_eq!(overview[0].title, "SteamVR  /  Not running");
         assert_eq!(value(&overview, "SteamVR", "Application FPS"), NA);
-        assert_eq!(value(&overview, "SteamVR", "Dropped frames / s"), NA);
+        assert_eq!(value(&overview, "SteamVR", "Dropped frames / window"), NA);
         s.sources.insert("steamvr".into(), Source::Failed);
         view.0 = Some(s.clone());
         assert_eq!(
@@ -635,6 +655,50 @@ mod tests {
             view.steamvr_sections(true)[0].title,
             "SteamVR  /  Collector stale"
         );
+    }
+    #[test]
+    fn steamvr_series_keep_gaps_budget_and_zero_counts() {
+        let sample = |measurement: &str, fields| MetricSample {
+            measurement: measurement.into(),
+            fields,
+            timestamp_ns: 1,
+            tags: Default::default(),
+        };
+        let rows = vec![
+            sample(
+                "steamvr_status",
+                [("frame_budget_ms".into(), Field::Float(11.11))].into(),
+            ),
+            sample(
+                "steamvr_frame",
+                [
+                    ("app_fps".into(), Field::Float(45.)),
+                    ("compositor_fps".into(), Field::Float(90.)),
+                    ("cpu_frame_avg_ms".into(), Field::Float(0.)),
+                    ("gpu_frame_avg_ms".into(), Field::Float(8.)),
+                    ("reprojected_frames".into(), Field::Integer(4)),
+                    ("dropped_frames".into(), Field::Integer(0)),
+                ]
+                .into(),
+            ),
+        ];
+        assert_eq!(show(rows.get(1), "cpu_frame_avg_ms"), NA);
+        let mut s = Snapshot::default();
+        s.sources.insert("steamvr".into(), Source::Ready(rows));
+        assert_eq!(
+            DisplayState(Some(s)).steamvr_trends(),
+            [
+                Some(45.),
+                Some(90.),
+                None,
+                Some(8.),
+                Some(4.),
+                Some(0.),
+                Some(11.11)
+            ]
+        );
+        assert_eq!(DisplayState::default().steamvr_trends(), [None; 7]);
+        assert_eq!(format_value("dropped_frames", Some(0.)), "0");
     }
     #[test]
     fn steamvr_units_are_explicit() {

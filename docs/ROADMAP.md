@@ -29,9 +29,10 @@
   - [x] Frame Index による重複排除・欠損検出・1秒集約、カウンターリセット処理、上限付きバッファ
   - [x] P0 / P1 指標の定義、Collector Capabilities への `steamvr` 追加、Overview と SteamVR 詳細画面（テキスト）
   - [x] 単体テスト、統合テスト（SteamVR 未起動時）、fmt / clippy / test
-  - [ ] SteamVR 起動・終了・再起動、PICO 4 Ultra での実機 QA（未実施）
-  - [ ] SteamVR Frame Timing との比較、フレーム欠損の実測、長時間試験、Collector 負荷の release 計測
-  - [ ] 300秒の FPS・Reprojection グラフ、CPU・GPU Frametime の重ね合わせ、Frame Budget 基準線（未実装）
+  - [ ] SteamVR 起動・終了・再起動、PICO 4 Ultra での第二段階のグラフ確認
+  - [ ] SteamVR Frame Timing との比較、フレーム欠損の実測、長時間試験、VRChat 高負荷時の Release 計測
+  - [x] 300秒の FPS・再投影・Dropped グラフ、CPU・GPU の重ね合わせ、Frame Budget 基準線
+  - [x] 第一段階の VRChat 実機確認、第二段階の SteamVR 接続中の Release 負荷測定
   - [ ] モーションスムージングの有効状態、Render Application（本クレートでは取得経路未確定、Unavailable）
 - [ ] Phase 7 process / session
 - [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）
