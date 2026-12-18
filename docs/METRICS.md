@@ -11,7 +11,7 @@
 | [gpu](GPU_COLLECTOR.md) | name, nvml_name, raw_name, model, display_name, name_source, utilization_pct, engine_peak_pct, dedicated_used_bytes, dedicated_total_bytes, shared_used_bytes, temperature_c, power_w, graphics_mhz, memory_mhz, memory_controller_pct, pcie_rx_kb_sec, pcie_tx_kb_sec, fan_pct, nvml_gpu_pct, nvml_used_bytes, nvml_total_bytes, nvml_reserved_bytes |
 | process | cpu_usage_pct, working_set_bytes, dedicated_vram_bytes |
 | [steamvr](STEAMVR_COLLECTOR.md) | steamvr_status: state, runtime, vrserver_pid, openvr_connected, attempts, retry_sec, error_stage, error_code, error_symbol, error_description, hmd_connected, hmd_model, hmd_refresh_hz, frame_budget_ms, recommended_render_width/height, session_resets / steamvr_frame: app_fps, compositor_fps, frames, missing_frames, dropped_frames, reprojected_frames, motion_smoothing_frames, reprojection_rate_pct, cpu/gpu/compositor_frame_{avg,min,max,p95,p99}_ms |
-| session | active, mode |
+| [process / session](SESSION_COLLECTOR.md) | process: pid, app, kind, cpu_pct, working_bytes, private_bytes, dedicated_bytes, shared_bytes / active_session・session_history: id, app, start_ms, end_ms, elapsed_sec, reason, average_fps, cpu_interval_{min,avg,max,p95,p99}_ms, gpu_frame_{min,avg,max,p95,p99}_ms, peak_ram_bytes, peak_vram_bytes, reprojected_frames, dropped_frames |
 | vrchat | optional integration; 固有fieldは別途設計 |
 
 識別tag: host, gpu, disk, interface, core, runtime。動的値をtagにしない。セッションIDのcardinalityは保存期間と合わせて評価する。SteamVR未起動は0 FPSとしない。累積counterとwindow deltaを区別。

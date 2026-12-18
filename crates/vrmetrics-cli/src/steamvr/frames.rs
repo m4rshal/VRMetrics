@@ -24,6 +24,7 @@ pub const CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stats {
+    pub samples: usize,
     pub average: f64,
     pub min: f64,
     pub max: f64,
@@ -31,8 +32,76 @@ pub struct Stats {
     pub p99: f64,
 }
 
+/// 分布の表現幅。0.05ms 刻みで 0〜100ms を保持し、超過分は別に数える。
+pub const BUCKET_MS: f64 = 0.05;
+pub const BUCKETS: usize = 2000;
+
+/// 固定幅ヒストグラム。加算で統合できるため、1 秒窓の値からセッション全体の P95 / P99 を求められる。
+/// 精度は `BUCKET_MS` の範囲内（±0.025ms）。100ms を超える値は上限値として扱う。
+#[derive(Clone, Debug, PartialEq)]
+pub struct Histogram {
+    counts: Vec<u64>,
+    overflow: u64,
+}
+
+impl Default for Histogram {
+    fn default() -> Self {
+        Self {
+            counts: vec![0; BUCKETS],
+            overflow: 0,
+        }
+    }
+}
+
+impl Histogram {
+    pub fn from_values(values: &[f64]) -> Self {
+        let mut h = Self::default();
+        for &v in values {
+            h.add(v);
+        }
+        h
+    }
+    pub fn add(&mut self, value: f64) {
+        if !value.is_finite() || value < 0. {
+            return;
+        }
+        match (value / BUCKET_MS) as usize {
+            i if i < BUCKETS => self.counts[i] += 1,
+            _ => self.overflow += 1,
+        }
+    }
+    pub fn merge(&mut self, other: &Self) {
+        for (a, b) in self.counts.iter_mut().zip(&other.counts) {
+            *a += b;
+        }
+        self.overflow += other.overflow;
+    }
+    pub fn total(&self) -> u64 {
+        self.counts.iter().sum::<u64>() + self.overflow
+    }
+    /// nearest-rank。値が無ければ `None`（欠損）。
+    pub fn percentile(&self, p: f64) -> Option<f64> {
+        let total = self.total();
+        if total == 0 {
+            return None;
+        }
+        let rank = ((p * total as f64).ceil() as u64).clamp(1, total);
+        let mut seen = 0;
+        for (i, &count) in self.counts.iter().enumerate() {
+            seen += count;
+            if seen >= rank {
+                return Some((i as f64 + 0.5) * BUCKET_MS);
+            }
+        }
+        Some(BUCKETS as f64 * BUCKET_MS)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
+    pub rates: Option<(u32, f64)>,
+    pub cpu_hist: Option<Histogram>,
+    pub gpu_hist: Option<Histogram>,
     /// 前回集約からのフレーム番号の増分 / 観測時刻の増分。前回が無い、または時刻が進まない場合は欠損。
     pub app_fps: Option<f64>,
     pub compositor_fps: Option<f64>,
@@ -147,7 +216,12 @@ impl Aggregator {
             .map(|(_, seconds)| w.presents as f64 / seconds);
         self.window_start = Some(last);
         let retained = w.frames as usize <= CAPACITY;
+        let cpu_hist = retained.then(|| Histogram::from_values(&w.cpu));
+        let gpu_hist = retained.then(|| Histogram::from_values(&w.gpu));
         Some(Summary {
+            rates,
+            cpu_hist,
+            gpu_hist,
             app_fps,
             compositor_fps,
             frames: w.frames,
@@ -176,6 +250,7 @@ fn stats(mut values: Vec<f64>, retained: bool) -> Option<Stats> {
     let n = values.len();
     let rank = |p: f64| values[((p * n as f64).ceil() as usize).clamp(1, n) - 1];
     Some(Stats {
+        samples: n,
         average: values.iter().sum::<f64>() / n as f64,
         min: values[0],
         max: values[n - 1],

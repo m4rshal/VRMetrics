@@ -5,6 +5,8 @@
 //! OpenVR の Context はこのワーカースレッドだけが保持する。
 
 mod frames;
+mod process;
+pub(crate) mod sessions;
 
 use std::{
     thread,
@@ -141,6 +143,7 @@ impl From<Failure> for Ended {
 }
 #[derive(Default)]
 pub struct SteamVr {
+    pub(crate) output: Option<std::sync::mpsc::SyncSender<sessions::Scene>>,
     session: Option<Session>,
     link: Link,
 }
@@ -327,11 +330,20 @@ impl Collector for SteamVr {
             }
         }
         let mut rows = Vec::new();
+        let mut scene = sessions::Scene::default();
         if let Some(session) = self.session.as_mut() {
+            let before = session.cx.scene().and_then(process::identity);
             match session.window() {
                 Ok((state, summary)) => {
                     self.link.ready(state);
                     rows = session.rows(state, summary.as_ref());
+                    scene.pid = session.cx.scene();
+                    scene.identity = scene.pid.and_then(process::identity);
+                    scene.active = state == State::Active;
+                    // 窓の前後で同じプロセスの場合だけ集約を渡す（PID 再利用対策）。
+                    if scene.active && before.is_some() && before == scene.identity {
+                        scene.summary = summary;
+                    }
                 }
                 Err(Ended::Quit) => {
                     self.session = None;
@@ -343,6 +355,9 @@ impl Collector for SteamVr {
                     self.link.failed(err, Instant::now());
                 }
             }
+        }
+        if let Some(output) = &self.output {
+            let _ = output.try_send(scene);
         }
         if rows.is_empty() {
             rows.push(crate::row("steamvr_status")?);

@@ -102,6 +102,12 @@ impl Context {
         }
     }
 
+    pub fn scene(&self) -> Option<u32> {
+        // SAFETY: 有効な Compositor 関数表から現在の描画アプリを同期取得する。
+        let pid = unsafe { self.compositor.GetCurrentSceneFocusProcess?() };
+        (pid != 0).then_some(pid)
+    }
+
     pub fn quitting(&self) -> Result<bool, Failure> {
         let poll = self
             .system

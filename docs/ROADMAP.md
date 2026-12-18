@@ -34,7 +34,15 @@
   - [x] 300秒の FPS・再投影・Dropped グラフ、CPU・GPU の重ね合わせ、Frame Budget 基準線
   - [x] 第一段階の VRChat 実機確認、第二段階の SteamVR 接続中の Release 負荷測定
   - [ ] モーションスムージングの有効状態、Render Application（本クレートでは取得経路未確定、Unavailable）
-- [ ] Phase 7 process / session
+- [ ] Phase 7 [process / session](SESSION_COLLECTOR.md)
+  - [x] SteamVR 描画アプリの検出、PID と開始時刻による識別、PID 再利用対応
+  - [x] プロセス別 CPU・Working Set・Private・GPU 専用・共有メモリ
+  - [x] セッションの開始・終了・ID・平均 FPS・CPU / GPU 統計・P95 / P99（分布の統合）・最大 RAM / VRAM・累計 Reprojection / Dropped
+  - [x] 履歴のアトミック保存、50 件上限、確認付きの履歴削除、破損時の退避、異常終了からの復元
+  - [x] Sessions 画面、Overview への反映、Capabilities 更新
+  - [x] 単体テスト、統合テスト（起動・未起動）、fmt / clippy / test、release ビルド
+  - [ ] Windows 実機 QA（SteamVR アプリ起動・終了、PID 再利用、異常終了復元、長時間、負荷）
+  - [ ] Windows CI（PR 作成後に確認）
 - [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）
   - [ ] 既定無効、`127.0.0.1:9800`、アドレス・ポート変更、LAN 公開の明示設定
   - [ ] Snapshot Store を使う `GET /metrics` と `GET /health`。連続要求時も再収集しないことを検証

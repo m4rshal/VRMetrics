@@ -81,6 +81,8 @@ pub fn collector_info() -> vrmetrics_ipc::CollectorInfo {
             "steamvr",
             "steamvr_present",
             "steamvr_diagnostics",
+            "process",
+            "sessions",
         ]
         .map(String::from)
         .into(),

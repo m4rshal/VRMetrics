@@ -77,6 +77,8 @@ mod desktop {
         gpu_choice: Option<String>,
         last_gpu: Option<String>,
         message: String,
+        selected_session: Option<String>,
+        confirm_clear: bool,
         busy: bool,
         last_action: Option<Instant>,
         #[cfg(debug_assertions)]
@@ -97,6 +99,8 @@ mod desktop {
                 gpu_choice: None,
                 last_gpu: None,
                 message: String::new(),
+                selected_session: None,
+                confirm_clear: false,
                 busy: false,
                 last_action: None,
                 #[cfg(debug_assertions)]
@@ -347,6 +351,7 @@ mod desktop {
                         .hover(|s| s.bg(rgb(SELECTED)))
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.page = page;
+                            view.confirm_clear = false;
                             cx.notify();
                         }))
                         .child(page.title)
@@ -368,6 +373,9 @@ mod desktop {
                 }
                 "GPU" => self.state.gpu_sections(self.gpu_choice.as_deref(), true),
                 "SteamVR" => self.state.steamvr_sections(true),
+                "Sessions" => self
+                    .state
+                    .session_sections(true, self.selected_session.as_deref()),
                 "Settings" => vec![],
                 _ => vec![crate::metrics::Section {
                     title: "Unavailable".into(),
@@ -384,6 +392,7 @@ mod desktop {
                     2..2,
                     self.state.gpu_sections(self.gpu_choice.as_deref(), false),
                 );
+                sections.splice(0..0, self.state.session_sections(false, None));
                 sections.splice(0..0, self.state.steamvr_sections(false));
             }
             let body = div()
@@ -536,6 +545,91 @@ mod desktop {
                 .when(self.page.title == "GPU", |b| {
                     b.child(self.gpu_options(cx))
                         .child(self.gpu_history.gpu_charts())
+                })
+                .when(self.page.title == "Sessions", |body| {
+                    let choices = self.state.session_choices();
+                    let chosen = self
+                        .selected_session
+                        .as_deref()
+                        .filter(|id| choices.iter().any(|(k, _)| k == id))
+                        .or_else(|| choices.first().map(|(k, _)| k.as_str()))
+                        .map(String::from);
+                    body.child(
+                        div()
+                            .mb_2()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(format!("History   ·   {} / 50", choices.len()))
+                            .when(!choices.is_empty() && !self.busy, |b| {
+                                b.child(
+                                    button(
+                                        "clear-history",
+                                        if self.confirm_clear {
+                                            "Confirm delete all history"
+                                        } else {
+                                            "Clear history"
+                                        },
+                                        self.confirm_clear,
+                                    )
+                                    .on_click(cx.listener(
+                                        |v, _, _, cx| {
+                                            if !v.confirm_clear {
+                                                v.confirm_clear = true;
+                                                cx.notify();
+                                                return;
+                                            }
+                                            v.confirm_clear = false;
+                                            v.busy = true;
+                                            cx.notify();
+                                            cx.spawn(async move |this, cx| {
+                                                let result = cx
+                                                    .background_executor()
+                                                    .spawn(async { vrmetrics_ipc::clear_history() })
+                                                    .await;
+                                                let _ = this.update(cx, |v, cx| {
+                                                    v.busy = false;
+                                                    v.selected_session = None;
+                                                    v.message = match result {
+                                                        Ok(()) => String::new(),
+                                                        Err(e) => format!("History: {e}"),
+                                                    };
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .detach();
+                                        },
+                                    )),
+                                )
+                            })
+                            .when(self.confirm_clear, |b| {
+                                b.child(button("cancel-history", "Cancel", false).on_click(
+                                    cx.listener(|v, _, _, cx| {
+                                        v.confirm_clear = false;
+                                        cx.notify();
+                                    }),
+                                ))
+                            }),
+                    )
+                    .when(!choices.is_empty(), |b| {
+                        b.child(
+                            div()
+                                .id("session-list")
+                                .max_h(gpui_kit::px(172.))
+                                .overflow_y_scroll()
+                                .mb_2()
+                                .children(choices.into_iter().enumerate().map(
+                                    |(i, (id, label))| {
+                                        button(("session", i), label, chosen.as_ref() == Some(&id))
+                                            .on_click(cx.listener(move |v, _, _, cx| {
+                                                v.selected_session = Some(id.clone());
+                                                v.confirm_clear = false;
+                                                cx.notify();
+                                            }))
+                                    },
+                                )),
+                        )
+                    })
                 })
                 .children(sections.chunks(2).map(|pair| {
                     div()
