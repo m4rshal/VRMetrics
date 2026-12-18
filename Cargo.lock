@@ -6655,8 +6655,10 @@ name = "vrmetrics-desktop"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "raw-window-handle",
  "vrmetrics-core",
  "vrmetrics-ipc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -38,11 +38,17 @@ fn main() -> std::io::Result<()> {
         _ => return Err(invalid()),
     };
     let mut server = Server::bind()?;
+    let mut control = vrmetrics_ipc::StopListener::bind()
+        .map_err(|e| eprintln!("Collector control unavailable: {e}"))
+        .ok();
     // SAFETY: コールバックはプロセス終了まで有効で、静的な atomic だけを更新する。
     unsafe { SetConsoleCtrlHandler(Some(signal), true) }?;
     let mut host = host::Host::start(vrmetrics_cli::system_collectors(), 16);
     let start = Instant::now();
     while !STOP.load(Ordering::Acquire) && limit.is_none_or(|d| start.elapsed() < d) {
+        if control.as_mut().is_some_and(|c| c.requested()) {
+            break;
+        }
         server.poll(host.snapshot())?;
         std::thread::sleep(Duration::from_millis(50));
     }

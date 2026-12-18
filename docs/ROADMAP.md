@@ -13,7 +13,12 @@
 - [x] Phase 3.7 [Performance Monitor 比較と負荷測定](SYSTEM_COLLECTOR.md)、再接続試験
 - [x] Phase 3.7 タスクマネージャーと RAM・Commit を画面比較
 - [x] Phase 3.7 Release 版 CPU の画面比較と物理 NIC の絞り込みを確認
-- [ ] Phase 4 GPUI dashboard / tray
+- [x] Phase 3 最終実機 QA 全項目 PASS（ユーザー報告、PR #5、ee90831）
+- [x] Phase 4.1 [Overview / System と直近300秒のグラフ](DASHBOARD.md)
+- [x] Phase 4.2 C: 固定・Secondary 選択、設定保持、物理 I/O 重複防止
+- [x] Phase 4.3 トレイ格納・復元、非表示時の描画抑制、Collector 起動・停止・再起動
+- [x] Phase 4.4 ログオン自動起動の切り替え、隔離試験・負荷測定
+- [ ] Phase 4 最終実機 QA（画面目視、機器抜き差し、実ログオン）
 - [ ] Phase 5 GPU collector
 - [ ] Phase 6 SteamVR frame timing
 - [ ] Phase 7 process / session
