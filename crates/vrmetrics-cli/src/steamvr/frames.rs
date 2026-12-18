@@ -37,7 +37,8 @@ pub const BUCKET_MS: f64 = 0.05;
 pub const BUCKETS: usize = 2000;
 
 /// 固定幅ヒストグラム。加算で統合できるため、1 秒窓の値からセッション全体の P95 / P99 を求められる。
-/// 精度は `BUCKET_MS` の範囲内（±0.025ms）。100ms を超える値は上限値として扱う。
+/// 精度は `BUCKET_MS` の範囲内（±0.025ms）。100ms を超える値は範囲外として別に数え、
+/// 順位がその範囲に入る分位点は上限値に丸めず欠損にする（実際より小さい値を出さないため）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {
     counts: Vec<u64>,
@@ -79,7 +80,7 @@ impl Histogram {
     pub fn total(&self) -> u64 {
         self.counts.iter().sum::<u64>() + self.overflow
     }
-    /// nearest-rank。値が無ければ `None`（欠損）。
+    /// nearest-rank。値が無い場合、または順位が範囲外（100ms 超）に入る場合は `None`（欠損）。
     pub fn percentile(&self, p: f64) -> Option<f64> {
         let total = self.total();
         if total == 0 {
@@ -93,7 +94,7 @@ impl Histogram {
                 return Some((i as f64 + 0.5) * BUCKET_MS);
             }
         }
-        Some(BUCKETS as f64 * BUCKET_MS)
+        None
     }
 }
 
@@ -439,6 +440,19 @@ mod tests {
             },
         ]);
         assert_eq!(a.flush().unwrap().cpu.unwrap().average, 11.);
+    }
+
+    #[test]
+    fn histogram_percentiles_within_range_and_unavailable_beyond_it() {
+        let mut h = Histogram::from_values(&[2.; 90]);
+        h.add(150.);
+        h.add(f64::NAN);
+        assert_eq!(h.total(), 91);
+        assert_eq!(h.overflow, 1);
+        assert!((h.percentile(0.5).unwrap() - 2.).abs() < BUCKET_MS);
+        // 順位 92 以上（P99 など）は範囲外。100ms に丸めず欠損にする。
+        assert_eq!(h.percentile(0.99), None);
+        assert_eq!(Histogram::default().percentile(0.5), None);
     }
 
     #[test]
