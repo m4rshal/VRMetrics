@@ -2,21 +2,27 @@
 
 ## 起動と停止
 
-Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl+Break で停止する。短い検証には `cargo run -p vrmetrics-cli -- --run-for 10` を使う。サービス登録や管理者権限は不要。CLI が収集を所有し、GUI からは停止できない。stdout は Line Protocol 用に予約し、現段階では出力しない。
+Windows で `cargo run -p vrmetrics-cli` を実行する。Ctrl+C または Ctrl+Break で停止する。短い検証には `cargo run -p vrmetrics-cli -- --run-for 10` を使う。サービス登録や管理者権限は不要。CLI が収集を所有し、GUI からは停止できない。stdout に指標を出力せず、ログは stderr に送る。
+
+Phase 8 の [HTTP Metrics Exporter](ARCHITECTURE.md) は未実装。2026-12-18 10:09 JST に Windows 実機で `127.0.0.1:9800` の TCP 排他待ち受けに成功し、直後に解放した。確認時点でこのアドレスに競合はなかった。ポート使用中の Collector 継続試験は Phase 8 で行う。
 
 ## 収集と障害分離
 
-- 1 Collector に1スレッド。初回は即時、その後は1秒周期。現在の実データは GetPerformanceInfo による RAM 使用量と Commit 使用量。取得時刻は Unix epoch ナノ秒。
+- 1 Collector に1スレッド。初回は即時、その後は1秒周期。現在は [SystemCollector](SYSTEM_COLLECTOR.md) の CPU・メモリ・物理ディスク・NIC を別々に実行する。取得時刻は Unix epoch ナノ秒。
 - 共有キューは16バッチ。満杯なら新着バッチを破棄し dropped を加算する。収集側は送信待ちしない。
 - Host だけが Snapshot を更新する。sequence は更新・失効ごとに増え、プロセス再起動でリセットする。直近の成功から3秒で Stale とし値を消す。非有限値は除外する。
 - 取得エラーは Failed として次周期に再試行する。panic は当該ワーカーだけを停止する。プロセス全体の abort、メモリ破壊は対象外。停止時は全ワーカーを起こし、合計2秒を上限に終了を待つ。
-- `cargo test --workspace` の lifecycle は CLI の子プロセスを起動し、テスト自身が起動した PID だけを強制終了する。通常の Collector と同じユーザー別パイプを使うため、テスト前に同一ユーザーの Collector を終了しておく。
+- `cargo test --workspace` の lifecycle は CLI の子プロセスを起動し、テスト自身が起動した PID だけを強制終了する。Debug 版の lifecycle と GUI 試験は PID 別の検証用パイプを使用する。Release 版では検証用の名前を無効化する。
 
 ## Named Pipe v1
 
 ローカル専用の送信パイプ。Windows のプロセストークンからユーザー SID を取得し、名前をロールと SID で分離する。同一 SID にだけ許可する保護 DACL、明示的な所有者、リモート接続拒否、先頭インスタンス限定を組み合わせる。クライアントは偽装を許可せず、所有者 SID を照合する。異なるユーザーによる先取りは起動失敗となる。同じ Windows アカウント内のプロセス相互の認証は行わない。
 
 1接続で1メッセージ。先頭4バイトが ASCII の VRMS、次の1バイトが版番号 1、残りが UTF-8 JSON の Snapshot。メッセージ境界はパイプが保持し、合計上限は 65,536 バイト。未知の版、壊れた JSON、上限超過は採用しない。Host は50 ms 間隔で非ブロッキング処理し、送信後350 ms で接続を解放する。クライアントの受信待ちは500 ms。GUI が切断しても次の収集は継続する。
+
+## Phase 2 最終 QA
+
+ユーザーによる Windows 実機 QA は全7項目 PASS。PR #4 を 4a4e891 で main に統合。以下は Phase 2 時点の実装・試験記録。
 
 ## GPUI と実機検証
 

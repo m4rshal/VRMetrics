@@ -4,7 +4,10 @@
 - 他Agentの変更を破棄しない。調査は並列、競合する実装は直列。
 - cargo fmt、clippy、testを実行し、未検証項目を明記する。
 - 精度、低負荷、障害分離、保守性を優先。取得不能値は欠損としゼロで代用しない。
-- stdoutはInflux Line Protocol専用、ログはstderr。
+- stdout にメトリクスを出力しない。ログと診断は stderr に出す。
+- 外部連携は Phase 8 の HTTP Metrics Exporter（Pull、Prometheus Text Format）に一本化する。InfluxDB へ直接接続しない。
+- Exporter は既定無効、127.0.0.1:9800。LAN 公開は明示設定時のみ。Snapshot Store を読み、要求時の再収集は禁止。ポート競合で Collector を停止させない。
+- 個人利用を優先し、マルチユーザー対応は主要機能の完成後に進める。
 - VRChatを起動条件にしない。VRChat固有処理はオプション。
 - GPUIはdesktopに隔離し、Collectorに描画依存を持ち込まない。
 - 認証情報を平文保存・ログ出力しない。Windows API/FFIのunsafeは限定し安全条件を記載。

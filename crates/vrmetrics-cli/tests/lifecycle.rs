@@ -4,10 +4,18 @@ use std::{
     thread::sleep,
     time::{Duration, Instant},
 };
-use vrmetrics_ipc::{Source, read_snapshot};
+use vrmetrics_ipc::Source;
+#[cfg(not(debug_assertions))]
+use vrmetrics_ipc::read_snapshot;
+#[cfg(debug_assertions)]
+fn read_snapshot() -> std::io::Result<vrmetrics_ipc::Snapshot> {
+    vrmetrics_ipc::read_test_snapshot(std::process::id())
+}
 
 fn command(seconds: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_vrmetrics-cli"));
+    #[cfg(debug_assertions)]
+    cmd.env("VRMETRICS_TEST_ID", std::process::id().to_string());
     cmd.args(["--run-for", seconds]).stdout(Stdio::piped());
     cmd
 }

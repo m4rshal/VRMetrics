@@ -1,6 +1,13 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 8 の外部連携設計を HTTP Metrics Exporter に変更。stdout への指標出力計画を廃止し、Prometheus Text Format の HTTP Pull に一本化。HTTP 機能は未実装。
+- ネットワーク収集を実在する物理 NIC に限定。仮想 NIC と取り外し済みの機器を除外。
+- メモリ系統だけを送る旧 Collector との接続時に GUI でバージョン確認を案内。タスクマネージャーとの画面比較を記録。
+- Phase 3 — Performance Monitor の10指標と比較し、検証用 Collector の負荷を記録。機器増減・カウンター欠損の回帰テストを追加。
+- Phase 3 — Overview と System に論理 CPU、メモリ、物理ディスク、インターフェースの実測値を表示。
+- Phase 3 — CPU・メモリ・物理ディスク・NIC を1秒周期で個別収集し Snapshot に統合。
+- Phase 2 最終実機 QA は全7項目 PASS（ユーザー実施）。
 - Phase 2 — GPUI で RAM・Commit の実測表示、切断時の欠損表示、自動再接続、GUI の二重起動防止を追加。
 - Phase 2 — Collector Host、メモリ収集、上限付きキュー、Snapshot、ユーザー別 Named Pipe を追加。
 - Phase 1 の GUI 実機 QA 全10項目 PASS（ユーザー実施）。
