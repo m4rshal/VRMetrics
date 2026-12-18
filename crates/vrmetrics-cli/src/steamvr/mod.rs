@@ -75,7 +75,8 @@ enum Ended {
 
 enum Connect {
     Session(Box<Session>),
-    Absent(State),
+    /// 接続できない。診断用の詳細（OpenVR のエラーコード）を伴う場合がある。
+    Absent(State, Option<String>),
 }
 
 #[derive(Default)]
@@ -93,13 +94,12 @@ fn connect() -> Result<Connect, Error> {
             aggregator: Aggregator::default(),
             hmd: Hmd::default(),
         }))),
-        Err(InitError::Init_NoServerForBackgroundApp)
-        | Err(InitError::Init_InstallationNotFound)
-        | Err(InitError::Init_VRClientDLLNotFound) => Ok(Connect::Absent(State::NotRunning)),
         Err(InitError::Init_HmdNotFound) | Err(InitError::Init_HmdNotFoundPresenceFailed) => {
-            Ok(Connect::Absent(State::NoHmd))
+            Ok(Connect::Absent(State::NoHmd, None))
         }
-        Err(err) => Err(format!("OpenVR init failed: {err:?}").into()),
+        // 既知の「未起動」以外の初期化失敗も、SteamVR に接続できない状態として扱う。
+        // 他の Collector を巻き込まないよう Failed にはせず、詳細は診断ログに残す。
+        Err(err) => Ok(Connect::Absent(State::NotRunning, Some(format!("{err:?}")))),
     }
 }
 
@@ -289,7 +289,12 @@ impl Collector for SteamVr {
         if self.session.is_none() {
             match connect()? {
                 Connect::Session(session) => self.session = Some(*session),
-                Connect::Absent(state) => {
+                Connect::Absent(state, detail) => {
+                    if let Some(detail) = detail
+                        && self.state != Some(state)
+                    {
+                        eprintln!("OpenVR unavailable: {detail}");
+                    }
                     self.transition(state);
                     return Ok(status_only(state));
                 }
