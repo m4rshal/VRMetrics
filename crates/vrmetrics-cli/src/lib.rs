@@ -3,6 +3,7 @@ mod gpu;
 mod memory;
 mod network;
 mod pdh;
+mod steamvr;
 use vrmetrics_core::{Collector, MetricSample};
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -16,6 +17,8 @@ pub fn system_collectors() -> Vec<Factory> {
         Box::new(|| Box::new(pdh::Counters::disk())),
         Box::new(|| Box::new(network::Network::default())),
         Box::new(|| Box::new(gpu::Gpu::default())),
+        // SteamVR 未起動時も他の Collector は独立して動く。
+        Box::new(|| Box::new(steamvr::SteamVr::default())),
     ]
 }
 fn row(measurement: &str) -> Result<MetricSample, Error> {

@@ -22,7 +22,23 @@ Phase 8 の [HTTP Metrics Exporter](ARCHITECTURE.md) は未実装。2026-12-18 1
 
 ## Phase 4 の制御
 
-Snapshot は従来どおり読み取り専用。別の stop ロールのローカル Named Pipe に同じ SID 制限を適用する。GUI は所有者を照合し、接続先 PID の同期待機ハンドルを開き、4バイトの `STOP` を送る。Collector は非ブロッキングで確認して通常の終了処理に入る。終了を5秒以内に確認できない場合は強制終了せず、再起動も中止する。制御口の作成失敗時も収集は続ける。旧版には制御口がないため CLI で停止してから更新する。
+Snapshot は従来どおり読み取り専用。別の stop ロールのローカル Named Pipe に同じ SID 制限を適用する。GUI は所有者を照合し、接続先 PID の同期待機ハンドルを開き、4バイトの `STOP` を送る。Collector は非ブロッキングで確認して通常の終了処理に入る。終了を5秒以内に確認できない場合は強制終了せず、再起動も中止する。制御口の作成失敗時も収集は続ける。制御口のない初期の版は CLI で停止してから更新する。
+
+## Phase 6 の更新と復旧
+
+- GUI は同じディレクトリの `vrmetrics-cli.exe` を使用する。Settings、互換性警告、操作失敗時の Launch target と stderr で絶対パスを確認できる。Start は互換性がある既存 Collector を再利用する。
+- Restart は停止前に候補の `--check-compatibility VERSION CAPABILITY...` を実行する。Snapshot と共通の機能一覧に `steamvr_present` と `steamvr_diagnostics` を含む。旧バイナリが照合コマンドに未対応、機能不足、または4秒以内に応答しない場合は稼働中の Collector を残し、ペアの更新を促す。
+- Snapshot と stop の所有者 SID とサーバー PID を照合する。STOP 後に接続先の終了を待ち、両パイプが消えたことを追加で最大2秒確認する。他のプロセスが占有した場合は起動を中止する。プロセス名を使った一括終了はしない。
+- 起動後は約6秒間、瞬間的なパイプ競合や機能不一致を再試行する。新しい PID から必要な機能を含む Snapshot を受けたときに表示を置き換える。処理中は操作を受け付けず、前の読み取り結果を破棄する。
+
+### 更新試験
+
+実機報告は互換性検出 PASS、Restart 復旧 FAIL。通常の Release ディレクトリに旧 CLI が残り、新 GUI と同じ 0.1.0 でも `steamvr_present` が欠けていた。最新ペアの別ディレクトリへのビルドだけでは GUI の起動先は変わらない。
+
+旧版（5f3538e）の Debug CLI を別の作業ツリーと別の target でビルドする。新版のルートから `./scripts/collector-upgrade.ps1 -LegacyCli <旧版の絶対パス>` を実行する。Release バイナリは試験用パイプを使用しないため指定しない。
+
+- 旧候補の拒否と旧プロセスの維持、新候補による協調停止・起動、再利用、停止後の解放を隔離パイプで確認。Debug GUI の自動試験でも旧版警告から Collector running に復帰し、再停止・起動・GUI 終了後の収集継続を確認した。
+- 実機の通常 Release パスで起動した新 PID の機能一覧を確認。検証ツールから起動したプロセスはその後終了し、原因未特定。独立起動した新版で GUI の Connected を確認した。修正後の手動ボタン操作と SteamVR 接続中の復旧は未確認。
 
 ## Phase 2 最終 QA
 

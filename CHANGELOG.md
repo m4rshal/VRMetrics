@@ -1,6 +1,10 @@
 # 変更履歴
 
 ## 未リリース
+- Phase 6 — SteamVR の稼働と OpenVR の接続を分離し、エラー番号、再試行、Context 再作成と GUI 診断を追加。
+- Phase 6 — Restart 前の起動候補の機能照合、終了と両パイプ解放の待機、新 PID の照合を追加。起動先を表示し、処理中の連打と警告の重複を防止。
+- Phase 6 (進行中) — SteamVR Collector を本番化（OpenVR PoC から昇格）。Frame Timing の 1 秒集約（FPS・CPU / GPU / Compositor Frametime の Average・P95・P99、Reprojection・Dropped Frame を分離）、SteamVR 未起動・HMD 未接続の区別、Overview 先頭の SteamVR と詳細の300秒グラフ、Compositor FPS 推定、片眼あたりの推奨解像度を追加。CI に libclang の準備を追加。第一段階の VRChat 実機確認と第二段階の Release 負荷測定を記録。
+- Phase 5 最終実機 QA は全項目 PASS（ユーザー報告）。PR #7 を main に統合（8042783）。
 - Phase 5.1 — PCI ID による GPU 名の解決、元の名称と出典の表示を追加。PCI アドレス不明時の選択はセッション内に限定。
 - Phase 5 — DXGI / PDH と NVIDIA NVML による GPU 収集、GPU 選択の保存、Overview と GPU 詳細、300秒グラフを追加。AMD は将来の正式対応を予定。Intel Arc / iGPU は共通指標のみで正式サポート対象外。
 - Phase 4 最終実機 QA は全項目 PASS（ユーザー報告）。PR #6 を main に統合（65aefd9）。

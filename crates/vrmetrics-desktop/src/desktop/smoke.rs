@@ -4,7 +4,8 @@ pub(super) fn start(cx: &mut Context<Dashboard>) {
     cx.spawn(async move |this, cx| {
         for (wait, step) in [
             (5, 0),
-            (17, 1),
+            (7, 9),
+            (10, 1),
             (2, 2),
             (17, 3),
             (2, 4),
@@ -39,7 +40,14 @@ pub(super) fn start(cx: &mut Context<Dashboard>) {
                             v.page=PAGES[2];
                             cx.notify();
                         }
-                        1 => tray.hide(),
+                        9 => {
+                            v.page=PAGES[3];
+                            cx.notify();
+                        }
+                        1 => {
+                            eprintln!("SteamVR chart samples={} latest={:?}",v.steamvr_history.points(),v.state.steamvr_trends());
+                            tray.hide();
+                        },
                         3 => tray.test_restore(),
                         4 => {
                             v.page = PAGES[1];

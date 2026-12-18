@@ -42,7 +42,7 @@ HTTP Metrics Exporter は既定で無効とし、有効にすると `127.0.0.1:9
 
 ## Phase 1 の実機検証
 - [Windows システム指標](docs/SYSTEM_POC.md)
-- [SteamVR 接続とフレームタイミング](docs/OPENVR_POC.md)
+- [SteamVR の300秒グラフ・FPS の定義・実機検証](docs/STEAMVR_COLLECTOR.md)
 - [デスクトップ負荷の計測結果と手順](docs/BENCHMARK.md)
 
 診断用 example は stderr に出力する。常駐 Collector と独立した単発診断に使用する。

@@ -31,9 +31,24 @@ fn main() -> std::io::Result<()> {
     let invalid = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "usage: vrmetrics-cli [--run-for SECONDS | --third-party-notices]",
+            "usage: vrmetrics-cli [--run-for SECONDS | --third-party-notices | --check-compatibility VERSION CAPABILITY...]",
         )
     };
+    // 起動候補の照合だけを行う。既存 Collector のパイプや OpenVR には触れない。
+    if let [flag, version, required @ ..] = args.as_slice()
+        && flag == "--check-compatibility"
+    {
+        let info = host::collector_info();
+        return if *version == info.version
+            && required.iter().all(|key| info.capabilities.contains(key))
+        {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "Collector version or capabilities do not match",
+            ))
+        };
+    }
     let limit = match args.as_slice() {
         [] => None,
         [flag, n] if flag == "--run-for" => {

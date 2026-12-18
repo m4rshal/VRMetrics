@@ -43,13 +43,7 @@ mod desktop {
         },
         Page {
             title: "SteamVR",
-            rows: &[
-                "Runtime",
-                "Frame rate",
-                "GPU frame time (p95)",
-                "Dropped frames",
-                "Reprojected frames",
-            ],
+            rows: &[],
         },
         Page {
             title: "Sessions",
@@ -79,10 +73,12 @@ mod desktop {
         tray: Option<Tray>,
         history: History,
         gpu_history: History,
+        steamvr_history: History,
         gpu_choice: Option<String>,
         last_gpu: Option<String>,
         message: String,
         busy: bool,
+        last_action: Option<Instant>,
         #[cfg(debug_assertions)]
         renders: u64,
     }
@@ -97,10 +93,12 @@ mod desktop {
                 tray: Tray::attach(window),
                 history: History::default(),
                 gpu_history: History::default(),
+                steamvr_history: History::default(),
                 gpu_choice: None,
                 last_gpu: None,
                 message: String::new(),
                 busy: false,
+                last_action: None,
                 #[cfg(debug_assertions)]
                 renders: 0,
             };
@@ -141,6 +139,18 @@ mod desktop {
                         .await;
                     if this
                         .update(cx, |view, cx| {
+                            if view.busy || view.last_action.is_some_and(|t| t >= start) {
+                                return;
+                            }
+                            if next.0.is_some()
+                                && next.warning().is_none()
+                                && view.message.starts_with("Collector: ")
+                                && (view.state.warning().is_some()
+                                    || view.state.0.is_none()
+                                    || view.message.contains("Restart collector"))
+                            {
+                                view.message.clear();
+                            }
                             if view.state.0.is_some() != next.0.is_some()
                                 || view.state.warning() != next.warning()
                             {
@@ -157,6 +167,8 @@ mod desktop {
                             }
                             view.gpu_history
                                 .record(now, next.gpu_trends(view.gpu_choice.as_deref()));
+                            view.steamvr_history
+                                .record_sample(now, next.steamvr_trends());
                             view.state = next;
                             if view.tray.as_ref().is_none_or(Tray::visible) {
                                 cx.notify();
@@ -225,8 +237,18 @@ mod desktop {
                     .await;
                 let _ = this.update(cx, |v, cx| {
                     v.busy = false;
+                    v.last_action = Some(Instant::now());
                     v.message = match result {
-                        Ok(msg) => msg.into(),
+                        Ok(outcome) => {
+                            v.state = DisplayState(outcome.snapshot);
+                            outcome.message.into()
+                        }
+                        Err(e)
+                            if e.to_string().contains("Use Restart collector")
+                                && v.state.warning().is_some() =>
+                        {
+                            String::new()
+                        }
                         Err(e) => format!("Collector: {e}"),
                     };
                     cx.notify();
@@ -345,6 +367,7 @@ mod desktop {
                         .sections(self.page.title == "System", &self.drives, self.secondary)
                 }
                 "GPU" => self.state.gpu_sections(self.gpu_choice.as_deref(), true),
+                "SteamVR" => self.state.steamvr_sections(true),
                 "Settings" => vec![],
                 _ => vec![crate::metrics::Section {
                     title: "Unavailable".into(),
@@ -361,6 +384,7 @@ mod desktop {
                     2..2,
                     self.state.gpu_sections(self.gpu_choice.as_deref(), false),
                 );
+                sections.splice(0..0, self.state.steamvr_sections(false));
             }
             let body = div()
                 .id(gpui_kit::SharedString::from(format!(
@@ -387,7 +411,8 @@ mod desktop {
                                 ]
                                 .into_iter()
                                 .filter(|(_, a)| {
-                                    matches!(a, Action::Start) == self.state.0.is_none()
+                                    !self.busy
+                                        && matches!(a, Action::Start) == self.state.0.is_none()
                                 })
                                 .map(|(label, a)| {
                                     button(label, format!("{label} collector"), false)
@@ -405,17 +430,52 @@ mod desktop {
                             MUTED
                         }))
                         .mb_3()
-                        .child(self.state.status()),
+                        .child(if self.busy {
+                            "Updating Collector…".into()
+                        } else {
+                            self.state.status()
+                        }),
                 )
-                .when(!self.message.is_empty(), |b| {
-                    b.child(
-                        div()
-                            .text_sm()
-                            .mb_2()
-                            .text_color(rgb(0xffcd8b))
-                            .child(self.message.clone()),
-                    )
-                })
+                .when(
+                    self.page.title == "Settings"
+                        || self.state.warning().is_some()
+                        || self.message.starts_with("Collector: "),
+                    |b| {
+                        let path = crate::control::collector_path()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_else(|e| e.to_string());
+                        b.child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(MUTED))
+                                .mb_2()
+                                .child(format!("Launch target: {path}")),
+                        )
+                    },
+                )
+                .when(
+                    !self.busy
+                        && !self.message.is_empty()
+                        && self
+                            .state
+                            .warning()
+                            .is_none_or(|w| !self.message.contains(&w)),
+                    |b| {
+                        b.child(
+                            div()
+                                .text_sm()
+                                .mb_2()
+                                .text_color(rgb(match self.message.as_str() {
+                                    "Collector running"
+                                    | "Collector already running"
+                                    | "Collector stopped" => ACCENT,
+                                    "Working…" => MUTED,
+                                    _ => 0xffcd8b,
+                                }))
+                                .child(self.message.clone()),
+                        )
+                    },
+                )
                 .when(matches!(self.page.title, "Overview" | "Settings"), |b| {
                     b.child(self.options(cx))
                 })
@@ -470,6 +530,9 @@ mod desktop {
                             .charts(self.secondary.filter(|c| !self.drives.shared(*c))),
                     )
                 })
+                .when(self.page.title == "SteamVR", |b| {
+                    b.child(self.steamvr_history.steamvr_charts())
+                })
                 .when(self.page.title == "GPU", |b| {
                     b.child(self.gpu_options(cx))
                         .child(self.gpu_history.gpu_charts())
@@ -497,6 +560,11 @@ mod desktop {
                                 .child(div().flex().flex_wrap().children(section.rows.iter().map(
                                     |(label, value)| {
                                         div()
+                                            .when(
+                                                matches!(label.as_str(), "Symbol" | "Details")
+                                                    && section.title == "OpenVR diagnostics",
+                                                |r| r.flex_col(),
+                                            )
                                             .when(cores, |r| r.w_1_2().pr_3())
                                             .when(!cores, |r| r.w_full())
                                             .py_1()
@@ -529,7 +597,10 @@ mod desktop {
         for (i, page) in PAGES.iter().enumerate() {
             assert!(
                 !page.rows.is_empty()
-                    || matches!(page.title, "Overview" | "System" | "Settings" | "GPU")
+                    || matches!(
+                        page.title,
+                        "Overview" | "System" | "Settings" | "GPU" | "SteamVR"
+                    )
             );
             assert!(PAGES[..i].iter().all(|other| other.title != page.title));
         }

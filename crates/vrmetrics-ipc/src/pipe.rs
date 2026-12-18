@@ -254,6 +254,20 @@ pub fn stop_test_collector(id: u32) -> io::Result<()> {
 }
 fn stop_at(id: Option<u32>) -> io::Result<()> {
     let sid = current_sid()?;
+    let start = Instant::now();
+    let snapshot = loop {
+        match open_snapshot(id) {
+            Ok(h) => break h,
+            Err(e)
+                if e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
+                    && start.elapsed() < Duration::from_secs(2) =>
+            {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let target = server_pid(&snapshot)?;
     // SAFETY: ローカルパイプのみ。成功したハンドルを個別に所有し、同期書き込み中はデータを保持する。
     unsafe {
         let raw = CreateFileW(
@@ -270,8 +284,11 @@ fn stop_at(id: Option<u32>) -> io::Result<()> {
         }
         let pipe = OwnedHandle::from_raw_handle(raw);
         verify_owner(&pipe, &sid)?;
-        let mut pid = 0;
-        check(GetNamedPipeServerProcessId(raw, &mut pid))?;
+        let pid = server_pid(&pipe)?;
+        if pid != target {
+            return Err(io::Error::other("Collector and stop pipe owners differ"));
+        }
+        eprintln!("Stopping Collector PID {pid}");
         let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
         if process.is_null() {
             return Err(io::Error::last_os_error());
@@ -282,11 +299,42 @@ fn stop_at(id: Option<u32>) -> io::Result<()> {
         if n != 4 {
             return Err(io::ErrorKind::WriteZero.into());
         }
-        if WaitForSingleObject(process.as_raw_handle(), 5000) != WAIT_OBJECT_0 {
-            return Err(io::ErrorKind::TimedOut.into());
+        drop(snapshot);
+        match WaitForSingleObject(process.as_raw_handle(), 5000) {
+            WAIT_OBJECT_0 => {}
+            WAIT_TIMEOUT => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Collector did not exit",
+                ));
+            }
+            _ => return Err(io::Error::last_os_error()),
         }
-        Ok(())
+        drop(pipe);
     }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    for role in ["collector", "stop"] {
+        let name = path(&sid, role, id);
+        loop {
+            // SAFETY: name は終端付き UTF-16。接続や新しいインスタンスの作成はしない。
+            if unsafe { WaitNamedPipeW(name.as_ptr(), 1) } == 0 {
+                let err = io::Error::last_os_error();
+                match err.raw_os_error().map(|code| code as u32) {
+                    Some(ERROR_FILE_NOT_FOUND) => break,
+                    Some(ERROR_SEM_TIMEOUT | ERROR_PIPE_BUSY) => {}
+                    _ => return Err(err),
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("{role} pipe still occupied"),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(())
 }
 
 fn verify_owner(h: &OwnedHandle, sid: &str) -> io::Result<()> {
@@ -322,7 +370,7 @@ pub fn read_snapshot() -> io::Result<Snapshot> {
 pub fn read_test_snapshot(id: u32) -> io::Result<Snapshot> {
     read_from(Some(id))
 }
-fn read_from(id: Option<u32>) -> io::Result<Snapshot> {
+fn open_snapshot(id: Option<u32>) -> io::Result<OwnedHandle> {
     let role = "collector";
     let sid = current_sid()?;
     // SAFETY: ローカル固定パス、偽装不可、読み取り専用。成功時のみ所有する。
@@ -342,6 +390,32 @@ fn read_from(id: Option<u32>) -> io::Result<Snapshot> {
         OwnedHandle::from_raw_handle(raw)
     };
     verify_owner(&handle, &sid)?;
+    Ok(handle)
+}
+
+fn server_pid(handle: &OwnedHandle) -> io::Result<u32> {
+    let mut pid = 0;
+    // SAFETY: 呼び出し中は接続ハンドルと出力先を保持する。
+    unsafe {
+        check(GetNamedPipeServerProcessId(
+            handle.as_raw_handle(),
+            &mut pid,
+        ))?;
+    }
+    Ok(pid)
+}
+
+fn read_from(id: Option<u32>) -> io::Result<Snapshot> {
+    read_with_pid(id).map(|(_, s)| s)
+}
+
+/// 検証済みの同一接続からサーバー PID と Snapshot を取得する。
+pub fn read_collector() -> io::Result<(u32, Snapshot)> {
+    read_with_pid(test_id())
+}
+fn read_with_pid(id: Option<u32>) -> io::Result<(u32, Snapshot)> {
+    let handle = open_snapshot(id)?;
+    let pid = server_pid(&handle)?;
     let h = handle.as_raw_handle();
     let start = Instant::now();
     loop {
@@ -372,7 +446,7 @@ fn read_from(id: Option<u32>) -> io::Result<Snapshot> {
                 if read != available {
                     return Err(invalid());
                 }
-                return decode(&frame);
+                return Ok((pid, decode(&frame)?));
             }
         }
         if start.elapsed() > Duration::from_millis(500) {

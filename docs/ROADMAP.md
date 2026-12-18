@@ -22,9 +22,18 @@
 - [x] Phase 5.1 [GPUCollector](GPU_COLLECTOR.md)（DXGI / PDH、LUID・PCI 照合、NVIDIA P0 正式対応、NVML フォールバック、PCI ID による GPU Model Resolver）
 - [x] Phase 5.2 Overview / GPU 詳細・300秒グラフ・GPU 選択の保存
 - [x] Phase 5.3 RTX 4070 SUPER と nvidia-smi の比較、追加負荷なし・CUDA / NVENC 負荷・NVML 無効時の測定
-- [ ] Phase 5 最終実機 QA（タスクマネージャーとの画面比較、アイドル時、複数 GPU）
+- [x] Phase 5 最終実機 QA 全項目 PASS（ユーザー報告、PR #7、8042783）
 - [ ] 後続 P1 — AMD の正式対応。Intel Arc / iGPU は対象外。DXGI / PDH の共通指標のみ表示し、Intel 専用 API・SDK・依存は追加しない
-- [ ] Phase 6 SteamVR frame timing
+- [ ] Phase 6 [SteamVR Collector](STEAMVR_COLLECTOR.md)
+  - [x] OpenVR PoC を本番 Collector に昇格、SteamVR 未起動・HMD 未接続の状態区別、自動再接続
+  - [x] Frame Index による重複排除・欠損検出・1秒集約、カウンターリセット処理、上限付きバッファ
+  - [x] P0 / P1 指標の定義、Collector Capabilities への `steamvr` 追加、Overview と SteamVR 詳細画面（テキスト）
+  - [x] 単体テスト、統合テスト（SteamVR 未起動時）、fmt / clippy / test
+  - [ ] SteamVR 起動・終了・再起動、PICO 4 Ultra での第二段階のグラフ確認
+  - [ ] SteamVR Frame Timing との比較、フレーム欠損の実測、長時間試験、VRChat 高負荷時の Release 計測
+  - [x] 300秒の FPS・再投影・Dropped グラフ、CPU・GPU の重ね合わせ、Frame Budget 基準線
+  - [x] 第一段階の VRChat 実機確認、第二段階の SteamVR 接続中の Release 負荷測定
+  - [ ] モーションスムージングの有効状態、Render Application（本クレートでは取得経路未確定、Unavailable）
 - [ ] Phase 7 process / session
 - [ ] Phase 8 [HTTP Metrics Exporter](ARCHITECTURE.md)（HTTP Pull、Prometheus Text Format）
   - [ ] 既定無効、`127.0.0.1:9800`、アドレス・ポート変更、LAN 公開の明示設定
