@@ -96,6 +96,8 @@ fn text(row: Option<&MetricSample>, key: &str) -> String {
 fn steamvr_state(status: Option<&MetricSample>) -> &'static str {
     match status.and_then(|s| text_field(s, "state")) {
         Some("active") => "Active",
+        Some("connecting") => "Connecting",
+        Some("connection_error") => "Connection error",
         Some("no_hmd") => "HMD not connected",
         Some("not_running") => "Not running",
         _ => NA,
@@ -245,7 +247,30 @@ impl DisplayState {
         );
         hmd.add("Counter resets", count(status, "session_resets"));
         hmd.add("Motion smoothing enabled", NA);
-        vec![main, timing, frames, hmd]
+        let mut diagnostics = Section::new("OpenVR diagnostics");
+        diagnostics.add("SteamVR runtime", text(status, "runtime"));
+        diagnostics.add("vrserver PID", count(status, "vrserver_pid"));
+        diagnostics.add(
+            "OpenVR",
+            match status.and_then(|s| s.fields.get("openvr_connected")) {
+                Some(Field::Boolean(true)) => "Connected",
+                Some(Field::Boolean(false)) => "Disconnected",
+                _ => NA,
+            },
+        );
+        diagnostics.add("Failed attempts", count(status, "attempts"));
+        if let Some(sec) = status.and_then(|s| get(s, "retry_sec")) {
+            diagnostics.add("Retry in", format!("{sec:.0} s"));
+        }
+        if let Some(stage) = status.and_then(|s| text_field(s, "error_stage")) {
+            diagnostics.add("Operation", stage);
+            if let Some(Field::Integer(code)) = status.and_then(|s| s.fields.get("error_code")) {
+                diagnostics.add("OpenVR error", code.to_string());
+            }
+            diagnostics.add("Symbol", text(status, "error_symbol"));
+            diagnostics.add("Details", text(status, "error_description"));
+        }
+        vec![main, diagnostics, timing, frames, hmd]
     }
     pub fn gpu_sections(&self, id: Option<&str>, detail: bool) -> Vec<Section> {
         let gpu = self.gpu(id);
@@ -600,8 +625,16 @@ mod tests {
         s.collector = Some(info.clone());
         view.0 = Some(s.clone());
         assert!(view.status().contains("missing gpu"));
-        info.capabilities
-            .extend(["gpu", "gpu_model", "steamvr", "steamvr_present"].map(String::from));
+        info.capabilities.extend(
+            [
+                "gpu",
+                "gpu_model",
+                "steamvr",
+                "steamvr_present",
+                "steamvr_diagnostics",
+            ]
+            .map(String::from),
+        );
         s.collector = Some(info.clone());
         view.0 = Some(s.clone());
         assert!(view.status().starts_with("Connected"));
@@ -700,6 +733,41 @@ mod tests {
         assert_eq!(DisplayState::default().steamvr_trends(), [None; 7]);
         assert_eq!(format_value("dropped_frames", Some(0.)), "0");
     }
+    #[test]
+    fn steamvr_error_is_not_a_stopped_runtime() {
+        let mut s = Snapshot::default();
+        s.sources.insert(
+            "steamvr".into(),
+            Source::Ready(vec![MetricSample {
+                timestamp_ns: 0,
+                measurement: "steamvr_status".into(),
+                tags: Default::default(),
+                fields: [
+                    ("state".into(), Field::Text("connection_error".into())),
+                    ("runtime".into(), Field::Text("running".into())),
+                    ("error_stage".into(), Field::Text("VR_InitInternal".into())),
+                    ("error_code".into(), Field::Integer(121)),
+                    ("openvr_connected".into(), Field::Boolean(false)),
+                ]
+                .into(),
+            }]),
+        );
+        let view = DisplayState(Some(s));
+        let sections = view.steamvr_sections(true);
+        assert_eq!(sections[0].title, "SteamVR  /  Connection error");
+        assert!(
+            sections[1]
+                .rows
+                .contains(&("OpenVR error".into(), "121".into()))
+        );
+        assert!(
+            sections[1]
+                .rows
+                .contains(&("OpenVR".into(), "Disconnected".into()))
+        );
+        assert_eq!(view.steamvr_trends(), [None; 7]);
+    }
+
     #[test]
     fn steamvr_units_are_explicit() {
         assert_eq!(format_value("app_fps", Some(89.96)), "90.0 FPS");

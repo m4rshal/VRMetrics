@@ -8,8 +8,8 @@ vrmetrics-core.workspace = true
 vrmetrics-ipc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-openvr = "=0.9.0"
-windows = { version = "=0.62.2", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Wdk_Graphics_Direct3D", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+openvr_sys = "=2.1.4"
+windows = { version = "=0.62.2", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Wdk_Graphics_Direct3D", "Win32_System_Diagnostics_ToolHelp", "Win32_System_RemoteDesktop", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_System_Performance", "Win32_System_ProcessStatus", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
 
 [[example]]
 name = "system"

@@ -4,15 +4,23 @@ Phase 1.4 の [OpenVR PoC](OPENVR_POC.md) を本番 Collector に昇格したも
 
 ## 状態
 
-| state | 意味 | 値の扱い |
-|---|---|---|
-| `not_running` | OpenVR 初期化が `NoServerForBackgroundApp` / `InstallationNotFound` などで失敗 | Frame 指標は出さない（Unavailable） |
-| `no_hmd` | SteamVR は起動しているが HMD 未接続（`Init_HmdNotFound` または device 0 が接続されていない） | Frame 指標は出さない |
-| `active` | HMD 接続中 | 1 秒集約を出す |
+同じ Windows セッションのプロセスを毎周期列挙する。steamvr_status の runtime は vrserver があれば running（vrserver_pid 付き）、vrmonitor / vrcompositor のみなら starting、全て不在で stopped、観測失敗で unknown。openvr_connected は Context の有無を示す。
 
-- 1 秒ごとに接続を試行する。終了通知（`Quit` / `DriverRequestedQuit`）を受けたら Context を破棄し、次の周期で再接続する。
-- 取得インターフェースが失われた場合も破棄して再接続する。
-- 既知の未起動以外の初期化エラーも `not_running` として扱い、OpenVR のエラーコードを stderr に 1 回記録する。SteamVR 未インストールの CI では `VRInitError_Init_PathRegistryNotFound` が返ることを CI ログで確認した。`Failed` にせず状態として報告する。他の Collector は独立して動く。
+| state | 条件 |
+|---|---|
+| not_running | プロセス不在を確認。Background 初期化を行わず次の起動を待つ |
+| connecting | 起動・PID 変更・終了通知の直後、または終了中・再試行要求の初期段階 |
+| no_hmd | HMD 検出失敗、または接続済み Context で HMD が未接続 |
+| active | HMD に接続。新しいフレームがある窓でのみ集約を出す |
+| connection_error | 初期化・インターフェース取得失敗など。121 もここに含む |
+
+既存の openvr_sys 2.1.4 を直接使い、未知の番号も保持する。SteamVR 画面には失敗段階、SDK の番号・シンボル・英文、連続失敗回数、再試行までの秒数を表示する。同じ失敗は stderr に連続出力しない。再試行間隔は 1、2、4、8 秒（以後 8 秒）。終了通知・PID 変更・停止・API 喪失で Context と集約履歴を破棄し、初期化成功ごとに終了処理を一度行う。
+
+## 接続障害の実機検証
+
+- SteamVR 2.19.7 の vrserver 稼働中に VR_InitInternal が 121（VRInitError_Init_NoServerForBackgroundApp）を返した。旧版はこれを未起動と表示した。SteamVR_Namespace 待機タイムアウトの原因は未確定。失敗4回で同一ログ1回、Snapshot 6回すべてで System・GPU を確認。
+- Collector を維持した通常終了・起動で not_running → connecting → active、PICO 4S 90 Hz とフレーム取得を確認。SteamVR 先行起動でも active を確認。
+- 接続済みからの再終了で停止を検出。2回目の起動は SteamVR 側に HmdNotFound が出て安定せず、同一 Collector の復帰は未確認。その後 Ready に復帰。停止検出だけを模擬し実機で Context を再取得する試験は cargo test -p vrmetrics-cli --lib reconnect_after_context_drop -- --ignored で実行する。
 
 ## 1 秒集約
 
@@ -48,7 +56,7 @@ Phase 1.4 の [OpenVR PoC](OPENVR_POC.md) を本番 Collector に昇格したも
 
 [Valve OpenVR の定義](https://github.com/ValveSoftware/openvr/blob/master/headers/openvr.h) に基づく。両 FPS は Frame Timing からの区間推定。提示回数からアプリの固有フレーム数を逆算しない。新しい観測がない窓は frame 行を出さない。GPU 時間やイベント件数の実測ゼロは保持する。
 
-Overview の先頭に SteamVR を配置。詳細では直近300秒の両 FPS、CPU 間隔・GPU 時間の平均と各時点の Frame Budget、約1秒の窓ごとの再投影対象フレーム数・追加走査回数を表示する。欠損区間は線を切る。旧版との混在は能力 `steamvr_present` で検出する。
+Overview の先頭に SteamVR を配置。詳細では直近300秒の両 FPS、CPU 間隔・GPU 時間の平均と各時点の Frame Budget、約1秒の窓ごとの再投影対象フレーム数・追加走査回数を表示する。欠損区間は線を切る。旧版との混在は能力 `steamvr_present` と `steamvr_diagnostics` で検出する。
 
 - Debug GUI の隔離試験で SteamVR の履歴19点、非表示中の描画抑制、トレイ復元直後のグラフ描画、Collector の再起動・停止・起動、GUI 終了後の Collector 継続を確認した。
 - 第一段階の VRChat 実機確認（ユーザー報告）では SteamVR 接続、HMD 90 Hz、Application FPS の 90.0 → 72.9 の変動、CPU / GPU Frametime、P95 / P99、Observed 73・Missing 0、System / GPU 同時収集を確認。
@@ -59,7 +67,7 @@ Overview の先頭に SteamVR を配置。詳細では直近300秒の両 FPS、C
 
 以下は実機または SteamVR 稼働環境が必要で、このリポジトリの検証では PASS としていない。
 
-- SteamVR 起動・終了・再起動、HMD 接続・切断時の状態遷移
+- 連続再起動の安定性、HMD 接続・切断時の状態遷移
 - PICO 4 Ultra での Application FPS、Frametime、Reprojection の値の妥当性
 - SteamVR Frame Timing との比較、フレーム欠損・カウンターリセットの実測
 - 履歴 128 フレームで 1 秒分が覆われるか（高リフレッシュレートでの欠損率）

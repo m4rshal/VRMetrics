@@ -27,7 +27,7 @@ Snapshot は従来どおり読み取り専用。別の stop ロールのロー�
 ## Phase 6 の更新と復旧
 
 - GUI は同じディレクトリの `vrmetrics-cli.exe` を使用する。Settings、互換性警告、操作失敗時の Launch target と stderr で絶対パスを確認できる。Start は互換性がある既存 Collector を再利用する。
-- Restart は停止前に候補の `--check-compatibility VERSION CAPABILITY...` を実行する。Snapshot と共通の機能一覧に `steamvr_present` を含む。旧バイナリが照合コマンドに未対応、機能不足、または4秒以内に応答しない場合は稼働中の Collector を残し、ペアの更新を促す。
+- Restart は停止前に候補の `--check-compatibility VERSION CAPABILITY...` を実行する。Snapshot と共通の機能一覧に `steamvr_present` と `steamvr_diagnostics` を含む。旧バイナリが照合コマンドに未対応、機能不足、または4秒以内に応答しない場合は稼働中の Collector を残し、ペアの更新を促す。
 - Snapshot と stop の所有者 SID とサーバー PID を照合する。STOP 後に接続先の終了を待ち、両パイプが消えたことを追加で最大2秒確認する。他のプロセスが占有した場合は起動を中止する。プロセス名を使った一括終了はしない。
 - 起動後は約6秒間、瞬間的なパイプ競合や機能不一致を再試行する。新しい PID から必要な機能を含む Snapshot を受けたときに表示を置き換える。処理中は操作を受け付けず、前の読み取り結果を破棄する。
 

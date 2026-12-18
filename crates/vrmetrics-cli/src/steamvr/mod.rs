@@ -11,37 +11,104 @@ use std::{
     time::{Duration, Instant},
 };
 
-use openvr::{
-    ApplicationType, InitError, TrackedDeviceClass, TrackedDeviceIndex, property,
-    system::event::Event,
-};
+mod api;
+mod runtime;
+use api::{Context, Failure};
+use frames::{Aggregator, Frame, Stats, Summary};
+use runtime::Runtime;
 use vrmetrics_core::{Collector, Field, MetricSample};
 
-use frames::{Aggregator, Frame, Stats, Summary};
-
 type Error = Box<dyn std::error::Error + Send + Sync>;
-
 const WINDOW: Duration = Duration::from_secs(1);
-/// HMD は OpenVR の規約上デバイス番号 0 に割り当てられる（`k_unTrackedDeviceIndex_Hmd`）。
-const HMD: TrackedDeviceIndex = TrackedDeviceIndex(0);
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(20);
-/// 1 回の取得で遡る履歴数。20ms 間隔で 120Hz 相当を十分に覆う。
 const HISTORY_PROBE: u32 = 16;
 const PROPERTY_REFRESH_WINDOWS: u32 = 10;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum State {
+    #[default]
     NotRunning,
+    Connecting,
     NoHmd,
     Active,
+    ConnectionError,
 }
-
 impl State {
     fn label(self) -> &'static str {
         match self {
             Self::NotRunning => "not_running",
+            Self::Connecting => "connecting",
             Self::NoHmd => "no_hmd",
             Self::Active => "active",
+            Self::ConnectionError => "connection_error",
         }
+    }
+}
+#[derive(Default)]
+struct Link {
+    runtime: Runtime,
+    state: State,
+    failure: Option<Failure>,
+    last_logged: Option<Failure>,
+    attempts: u32,
+    retry: Option<Instant>,
+}
+impl Link {
+    fn observe(&mut self, runtime: Runtime) -> bool {
+        if runtime == Runtime::Unknown && self.runtime != Runtime::Stopped {
+            return false;
+        }
+        if self.runtime == runtime {
+            return false;
+        }
+        *self = Self {
+            runtime,
+            last_logged: self.last_logged.take(),
+            state: if runtime == Runtime::Stopped {
+                State::NotRunning
+            } else {
+                State::Connecting
+            },
+            ..Default::default()
+        };
+        true
+    }
+    fn due(&self, now: Instant) -> bool {
+        self.runtime != Runtime::Stopped && self.retry.is_none_or(|at| now >= at)
+    }
+    fn failed(&mut self, err: Failure, now: Instant) {
+        use openvr_sys as vr;
+        self.attempts = self.attempts.saturating_add(1);
+        self.state = match err.code {
+            Some(
+                vr::EVRInitError_VRInitError_Init_HmdNotFound
+                | vr::EVRInitError_VRInitError_Init_HmdNotFoundPresenceFailed,
+            ) => State::NoHmd,
+            Some(
+                vr::EVRInitError_VRInitError_Init_Retry
+                | vr::EVRInitError_VRInitError_Init_ShuttingDown,
+            ) if self.attempts < 3 => State::Connecting,
+            _ => State::ConnectionError,
+        };
+        if self.last_logged.as_ref() != Some(&err) {
+            self.last_logged = Some(err.clone());
+            eprintln!(
+                "SteamVR {}: {} {} {}",
+                err.stage,
+                err.code.map_or_else(|| "n/a".into(), |c| c.to_string()),
+                err.symbol,
+                err.description
+            );
+        }
+        self.failure = Some(err);
+        self.retry = Some(now + Duration::from_secs(1 << (self.attempts - 1).min(3)));
+    }
+    fn ready(&mut self, state: State) {
+        self.state = state;
+        self.attempts = 0;
+        self.retry = None;
+        self.failure = None;
+        self.last_logged = None;
     }
 }
 
@@ -55,7 +122,7 @@ struct Hmd {
 
 /// 1 回の OpenVR 接続。Drop で VR_Shutdown が呼ばれる。
 struct Session {
-    cx: openvr::Context,
+    cx: Context,
     aggregator: Aggregator,
     hmd: Hmd,
 }
@@ -65,39 +132,18 @@ enum Ended {
     /// SteamVR から終了要求を受けた。
     Quit,
     /// OpenVR インターフェースを取得できなくなった（SteamVR が異常終了した可能性）。
-    Lost,
+    Lost(Failure),
 }
-
-enum Connect {
-    Session(Box<Session>),
-    /// 接続できない。診断用の詳細（OpenVR のエラーコード）を伴う場合がある。
-    Absent(State, Option<String>),
+impl From<Failure> for Ended {
+    fn from(err: Failure) -> Self {
+        Self::Lost(err)
+    }
 }
-
 #[derive(Default)]
 pub struct SteamVr {
     session: Option<Session>,
-    state: Option<State>,
+    link: Link,
 }
-
-fn connect() -> Result<Connect, Error> {
-    // SAFETY: 単一のワーカースレッドだけが Context を保持し、描画 API は呼ばない。
-    // Context は Drop 時に VR_Shutdown を呼ぶため、セッション終了時は必ず破棄する。
-    match unsafe { openvr::init(ApplicationType::Background) } {
-        Ok(cx) => Ok(Connect::Session(Box::new(Session {
-            cx,
-            aggregator: Aggregator::default(),
-            hmd: Hmd::default(),
-        }))),
-        Err(InitError::Init_HmdNotFound) | Err(InitError::Init_HmdNotFoundPresenceFailed) => {
-            Ok(Connect::Absent(State::NoHmd, None))
-        }
-        // 既知の「未起動」以外の初期化失敗も、SteamVR に接続できない状態として扱う。
-        // 他の Collector を巻き込まないよう Failed にはせず、詳細は診断ログに残す。
-        Err(err) => Ok(Connect::Absent(State::NotRunning, Some(format!("{err:?}")))),
-    }
-}
-
 impl Session {
     /// 1 秒間フレームを観測し、状態と 1 秒集約を返す。
     fn window(&mut self) -> Result<(State, Option<Summary>), Ended> {
@@ -105,10 +151,13 @@ impl Session {
         while start.elapsed() < WINDOW {
             thread::sleep(SAMPLE_INTERVAL);
             self.pump_events()?;
-            if self.hmd_connected()?
-                && let Some(frames) = self.frames()?
-            {
-                self.aggregator.observe(&frames);
+            if self.hmd_connected()? {
+                if let Some(frames) = self.frames()? {
+                    self.aggregator.observe(&frames);
+                }
+            } else {
+                self.aggregator.restart();
+                self.hmd = Hmd::default();
             }
         }
         if !self.hmd_connected()? {
@@ -116,34 +165,29 @@ impl Session {
             self.aggregator.restart();
             return Ok((State::NoHmd, None));
         }
-        self.refresh_hmd()?;
+        self.refresh_hmd();
         Ok((State::Active, self.aggregator.flush()))
     }
 
     fn pump_events(&self) -> Result<(), Ended> {
-        let system = self.cx.system().map_err(|_| Ended::Lost)?;
-        while let Some(info) = system.poll_next_event() {
-            if matches!(info.event, Event::Quit(_) | Event::DriverRequestedQuit) {
-                system.acknowledge_quit_exiting();
-                return Err(Ended::Quit);
-            }
+        if self.cx.quitting()? {
+            return Err(Ended::Quit);
         }
         Ok(())
     }
-
     fn hmd_connected(&self) -> Result<bool, Ended> {
-        let system = self.cx.system().map_err(|_| Ended::Lost)?;
-        Ok(system.is_tracked_device_connected(HMD)
-            && matches!(system.tracked_device_class(HMD), TrackedDeviceClass::HMD))
+        Ok(self.cx.connected()?)
     }
 
     /// 新しい順・重複なしのフレーム履歴。取得できなければ `None`。
     fn frames(&self) -> Result<Option<Vec<Frame>>, Ended> {
-        let compositor = self.cx.compositor().map_err(|_| Ended::Lost)?;
         // 最新の提示回数は変わり得るため、次のフレームを確認してから集計する。
-        let mut frames: Vec<Frame> = (1..HISTORY_PROBE)
-            .filter_map(|ago| compositor.get_frame_timing(ago))
-            .map(|t| Frame {
+        let mut frames = Vec::with_capacity(HISTORY_PROBE as usize);
+        for ago in 1..HISTORY_PROBE {
+            let Some(t) = self.cx.timing(ago)? else {
+                continue;
+            };
+            frames.push(Frame {
                 index: t.m_nFrameIndex,
                 system_time_s: t.m_flSystemTimeInSeconds,
                 cpu_ms: t.m_flClientFrameIntervalMs,
@@ -152,45 +196,29 @@ impl Session {
                 dropped: t.m_nNumDroppedFrames,
                 presents: t.m_nNumFramePresents,
                 flags: t.m_nReprojectionFlags,
-            })
-            .collect();
+            });
+        }
         // 履歴より古い要求は最古のフレームを返すため、連続した同一番号を取り除く。
         frames.dedup_by_key(|f| f.index);
         Ok((!frames.is_empty()).then_some(frames))
     }
 
-    fn refresh_hmd(&mut self) -> Result<(), Ended> {
+    fn refresh_hmd(&mut self) {
         let due = match self.hmd.windows_since_refresh {
             None => true,
             Some(n) => n + 1 >= PROPERTY_REFRESH_WINDOWS,
         };
         if !due {
             self.hmd.windows_since_refresh = self.hmd.windows_since_refresh.map(|n| n + 1);
-            return Ok(());
+            return;
         }
         self.hmd.windows_since_refresh = Some(0);
-        let system = self.cx.system().map_err(|_| Ended::Lost)?;
-        let device = HMD;
-        self.hmd.model = system
-            .string_tracked_device_property(device, property::ModelNumber_String)
-            .ok()
-            .and_then(|s| s.into_string().ok())
-            .filter(|s| !s.is_empty());
-        self.hmd.refresh_hz = system
-            .float_tracked_device_property(device, property::DisplayFrequency_Float)
-            .ok()
-            .filter(|hz| hz.is_finite() && *hz > 0.);
-        let (width, height) = system.recommended_render_target_size();
-        self.hmd.render = (width > 0 && height > 0).then_some((width, height));
-        Ok(())
+        self.cx.refresh(&mut self.hmd);
     }
 
     fn rows(&self, state: State, summary: Option<&Summary>) -> Vec<MetricSample> {
         let mut rows = Vec::with_capacity(2);
         if let Ok(mut status) = crate::row("steamvr_status") {
-            status
-                .fields
-                .insert("state".into(), Field::Text(state.label().into()));
             status.fields.insert(
                 "hmd_connected".into(),
                 Field::Boolean(state == State::Active),
@@ -269,11 +297,13 @@ fn put_int(row: &mut MetricSample, key: &str, value: u32) {
 }
 
 impl SteamVr {
-    fn transition(&mut self, state: State) {
-        if self.state != Some(state) {
-            eprintln!("SteamVR {}", state.label());
-            self.state = Some(state);
+    fn observe_runtime(&mut self, runtime: Runtime) -> bool {
+        let changed = self.link.observe(runtime);
+        if changed {
+            // PID 変化や終了を検出した周期で古い関数表とフレーム基準を破棄する。
+            self.session = None;
         }
+        changed
     }
 }
 
@@ -281,55 +311,154 @@ impl Collector for SteamVr {
     fn name(&self) -> &str {
         "steamvr"
     }
-
     fn collect(&mut self) -> Result<Vec<MetricSample>, Error> {
-        if self.session.is_none() {
-            match connect()? {
-                Connect::Session(session) => self.session = Some(*session),
-                Connect::Absent(state, detail) => {
-                    if let Some(detail) = detail
-                        && self.state != Some(state)
-                    {
-                        eprintln!("OpenVR unavailable: {detail}");
-                    }
-                    self.transition(state);
-                    return Ok(status_only(state));
+        let detected = Runtime::detect();
+        let changed = self.observe_runtime(detected);
+        if !changed && self.session.is_none() && self.link.due(Instant::now()) {
+            match Context::connect() {
+                Ok(cx) => {
+                    self.session = Some(Session {
+                        cx,
+                        aggregator: Aggregator::default(),
+                        hmd: Hmd::default(),
+                    })
+                }
+                Err(err) => self.link.failed(err, Instant::now()),
+            }
+        }
+        let mut rows = Vec::new();
+        if let Some(session) = self.session.as_mut() {
+            match session.window() {
+                Ok((state, summary)) => {
+                    self.link.ready(state);
+                    rows = session.rows(state, summary.as_ref());
+                }
+                Err(Ended::Quit) => {
+                    self.session = None;
+                    self.link.ready(State::Connecting);
+                    self.link.retry = Some(Instant::now() + Duration::from_secs(2));
+                }
+                Err(Ended::Lost(err)) => {
+                    self.session = None;
+                    self.link.failed(err, Instant::now());
                 }
             }
         }
-        let Some(session) = self.session.as_mut() else {
-            return Ok(status_only(State::NotRunning));
-        };
-        match session.window() {
-            Ok((state, summary)) => {
-                let rows = session.rows(state, summary.as_ref());
-                self.transition(state);
-                Ok(rows)
+        if rows.is_empty() {
+            rows.push(crate::row("steamvr_status")?);
+        }
+        let status = &mut rows[0];
+        let fields = &mut status.fields;
+        fields.insert("state".into(), Field::Text(self.link.state.label().into()));
+        fields.insert("runtime".into(), Field::Text(detected.label().into()));
+        fields.insert(
+            "openvr_connected".into(),
+            Field::Boolean(self.session.is_some()),
+        );
+        if let Runtime::Server(pid) = detected {
+            put_int(status, "vrserver_pid", pid);
+        }
+        put_int(status, "attempts", self.link.attempts);
+        if let Some(at) = self.link.retry {
+            put_float(
+                status,
+                "retry_sec",
+                at.saturating_duration_since(Instant::now()).as_secs_f64(),
+            );
+        }
+        if let Some(err) = &self.link.failure {
+            if let Some(code) = err.code {
+                status
+                    .fields
+                    .insert("error_code".into(), Field::Integer(code.into()));
             }
-            Err(ended) => {
-                eprintln!(
-                    "SteamVR session ended: {}",
-                    match ended {
-                        Ended::Quit => "quit requested",
-                        Ended::Lost => "interface lost",
-                    }
-                );
-                self.session = None;
-                self.transition(State::NotRunning);
-                Ok(status_only(State::NotRunning))
+            for (key, value) in [
+                ("error_stage", err.stage),
+                ("error_symbol", &err.symbol),
+                ("error_description", &err.description),
+            ] {
+                status.fields.insert(key.into(), Field::Text(value.into()));
             }
         }
+        Ok(rows)
     }
 }
 
-fn status_only(state: State) -> Vec<MetricSample> {
-    crate::row("steamvr_status")
-        .map(|mut row| {
-            row.fields
-                .insert("state".into(), Field::Text(state.label().into()));
-            row.fields
-                .insert("hmd_connected".into(), Field::Boolean(false));
-            vec![row]
-        })
-        .unwrap_or_default()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "起動中の SteamVR と接続済み HMD が必要"]
+    fn reconnect_after_context_drop() {
+        let mut collector = SteamVr::default();
+        for _ in 0..2 {
+            collector.collect().unwrap();
+            collector.collect().unwrap();
+            assert_eq!(
+                collector.link.state,
+                State::Active,
+                "{:?}",
+                collector.link.failure
+            );
+            assert!(collector.observe_runtime(Runtime::Stopped));
+            assert!(collector.session.is_none());
+        }
+    }
+
+    fn failure(code: i32) -> Failure {
+        Failure {
+            code: Some(code),
+            ..Failure::local("VR_InitInternal")
+        }
+    }
+    #[test]
+    fn collector_first_runtime_restart_and_hmd_recovery() {
+        let mut link = Link::default();
+        let now = Instant::now();
+        assert!(link.observe(Runtime::Stopped));
+        assert!(!link.due(now));
+        assert_eq!(link.state, State::NotRunning);
+        assert!(link.observe(Runtime::Starting));
+        assert_eq!(link.state, State::Connecting);
+        assert!(link.observe(Runtime::Server(10)));
+        assert!(link.due(now));
+        link.failed(failure(108), now);
+        assert_eq!(link.state, State::NoHmd);
+        link.ready(State::Active);
+        assert!(link.failure.is_none());
+        assert!(!link.observe(Runtime::Server(10)));
+        assert!(link.observe(Runtime::Server(20)));
+        assert_eq!(link.state, State::Connecting);
+        assert!(link.observe(Runtime::Stopped));
+        assert_eq!(link.state, State::NotRunning);
+    }
+
+    #[test]
+    fn running_server_with_background_error_retries_and_recovers() {
+        let mut link = Link::default();
+        let now = Instant::now();
+        link.observe(Runtime::Server(10));
+        for seconds in [1, 2, 4, 8, 8] {
+            link.failed(failure(121), now);
+            assert_eq!(link.state, State::ConnectionError);
+            assert_eq!(link.failure, link.last_logged);
+            assert_eq!(link.failure.as_ref().unwrap().code, Some(121));
+            assert!(!link.due(now));
+            assert!(link.due(now + Duration::from_secs(seconds)));
+        }
+        link.ready(State::Active);
+        assert_eq!(link.attempts, 0);
+        assert!(link.failure.is_none() && link.retry.is_none() && link.last_logged.is_none());
+    }
+
+    #[test]
+    fn unknown_codes_and_unknown_process_state_are_not_stopped() {
+        let mut link = Link::default();
+        link.observe(Runtime::Stopped);
+        link.observe(Runtime::Unknown);
+        assert!(link.due(Instant::now()));
+        link.failed(failure(123456), Instant::now());
+        assert_eq!(link.state, State::ConnectionError);
+        assert_eq!(link.failure.unwrap().code, Some(123456));
+    }
 }

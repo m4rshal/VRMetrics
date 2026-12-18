@@ -49,11 +49,11 @@ fn wait_ready(child: &mut Child) -> u64 {
             // SteamVR の有無に関わらず、状態は必ず報告される。欠損を 0 の値として出さない。
             match steamvr {
                 Source::Ready(rows) => assert!(rows.iter().any(|r| {
-                    r.measurement == "steamvr_status"
+                    r.measurement == "steamvr_status" && r.fields.contains_key("runtime") && r.fields.contains_key("openvr_connected")
                         && matches!(
                             r.fields.get("state"),
                             Some(vrmetrics_core::Field::Text(s))
-                                if matches!(s.as_str(), "not_running" | "no_hmd" | "active")
+                                if matches!(s.as_str(), "not_running" | "no_hmd" | "active" | "connection_error" | "connecting")
                         )
                 })),
                 other => panic!("steamvr collector not ready: {other:?}"),

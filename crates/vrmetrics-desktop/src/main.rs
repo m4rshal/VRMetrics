@@ -560,6 +560,11 @@ mod desktop {
                                 .child(div().flex().flex_wrap().children(section.rows.iter().map(
                                     |(label, value)| {
                                         div()
+                                            .when(
+                                                matches!(label.as_str(), "Symbol" | "Details")
+                                                    && section.title == "OpenVR diagnostics",
+                                                |r| r.flex_col(),
+                                            )
                                             .when(cores, |r| r.w_1_2().pr_3())
                                             .when(!cores, |r| r.w_full())
                                             .py_1()
